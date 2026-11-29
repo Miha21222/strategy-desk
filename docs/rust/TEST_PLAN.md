@@ -348,6 +348,9 @@ base64 в логе job, если хост артефактов недоступ�
 `first_frame_ms` 268, `data_ready_ms` 311 на llvmpipe). Два прогона до него нашли два бага продукта:
 `uv sync` без закреплённого Python брал 3.15.2, под которую нет колёс numba (исправлено `PROVISION_PYTHON`),
 и мастер первого запуска закрывал день у `--demo` / `--bench-*` (исправлено `wizard_on_first_run`).
+После слияния этапа 7 (exe без консоли, uv не в установщике, а скачивается по `pins.toml`) — снова 11/11 PASS:
+https://github.com/Miha21222/strategy-desk/actions/runs/46273065127 (`519a500`; `provision-runtime`: закреплённый
+uv 0.13.10 скачан, Python 3.13, `pandas 3.0.5 tvmcp ok`).
 
 Остаётся владельцу (пункты 3, 5, 6, 8, 10 и живые части 4, 9): настоящий вход в Claude (`claude auth login`),
 настоящий sessionid и `session_check` против TradingView, TradingView Desktop (MSIX) с портом, мастер руками,
