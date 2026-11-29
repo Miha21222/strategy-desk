@@ -591,7 +591,7 @@ $nsArgs = @(
     "/DSRC_EXE=$exe", "/DSRC_TVMCP=$payload", "/DOUT_FILE=$setup",
     "/DSD_DIRNAME=$DirName"
 )
-$icon = Join-Path $root 'build\icon.ico'
+$icon = Join-Path $rust 'packaging\icon.ico'
 if (Test-Path -LiteralPath $icon) { $nsArgs += "/DICON=$icon" }
 $nsArgs += (Join-Path $rust 'packaging\installer.nsi')
 Run $makensis $nsArgs
