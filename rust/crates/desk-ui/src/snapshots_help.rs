@@ -185,14 +185,10 @@ fn the_guide_shows_the_rust_desk_and_gives_its_pictures_back() {
 #[test]
 fn the_journal_card_says_where_and_switches_the_detail() {
     use crate::journal::card::JournalView;
-    let _g = crate::journal::tests::DETAILED_LOCK
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
     let mut h = settings_with(UpdateState::UpToDate);
-    h.state_mut().set_journal(JournalView {
-        dir: Some(std::path::PathBuf::from("/data/strategy-desk-rs/logs")),
-        detailed: true,
-    });
+    h.state_mut().set_journal_dir(Some(std::path::PathBuf::from(
+        "/data/strategy-desk-rs/logs",
+    )));
     h.run();
     for s in [
         "Журнал работы",
@@ -202,20 +198,29 @@ fn the_journal_card_says_where_and_switches_the_detail() {
     ] {
         assert!(has(&h, s), "missing: {s}");
     }
+    let detailed_saves = |h: &Harness<'static, DeskApp>| -> Vec<bool> {
+        h.state()
+            .sent
+            .iter()
+            .filter_map(|c| match c {
+                desk_app::Command::SaveSettings(s) => Some(s.journal_detailed),
+                _ => None,
+            })
+            .collect()
+    };
     h.get_by_label("Подробный журнал").click();
     h.run();
-    assert!(!h.state().journal_view().detailed);
-    assert!(!crate::journal::detailed());
+    assert_eq!(detailed_saves(&h), vec![false]);
+    // The pick shows before desk-app's snapshot brings it back.
+    assert_eq!(
+        h.get_by_label("Подробный журнал")
+            .accesskit_node()
+            .toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
     h.get_by_label("Подробный журнал").click();
     h.run();
-    assert!(h.state().journal_view().detailed && crate::journal::detailed());
-    // Nothing went to desk-app: the switch is the UI's until the setting lands.
-    let saved = h
-        .state()
-        .sent
-        .iter()
-        .any(|c| matches!(c, desk_app::Command::SaveSettings(_)));
-    assert!(!saved, "{:?}", h.state().sent);
+    assert_eq!(detailed_saves(&h), vec![false, true]);
 
     // The card alone: no folder = the button is off; a folder = it answers.
     for (dir, enabled) in [(None, false), (Some("/x/logs"), true)] {

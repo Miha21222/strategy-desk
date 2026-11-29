@@ -92,7 +92,12 @@ pub struct DeskApp {
     pub update_sent: Vec<UpdateCommand>,
     /// The work journal: what changed from frame to frame, and the card.
     journal: crate::journal::Observer,
-    journal_view: crate::journal::card::JournalView,
+    /// The journal's folder, for the card (`None` in tests).
+    journal_dir: Option<PathBuf>,
+    /// «Подробный журнал» as shown: a pick shows at once, the stored
+    /// setting wins when it changes (like the update switches).
+    journal_detailed: bool,
+    seen_journal_detailed: Option<bool>,
     /// The wizard page last journaled: (index, checks pointer) → its id.
     wizard_seen: Option<(usize, usize, Option<desk_core::wizard::StepId>)>,
     /// Last «window focused» probe (s of egui time), to debounce.
@@ -184,7 +189,9 @@ impl DeskApp {
             tray: crate::tray::Tray::default(),
             update_sent: Vec::new(),
             journal: crate::journal::Observer::default(),
-            journal_view: crate::journal::card::JournalView::default(),
+            journal_dir: None,
+            journal_detailed: true,
+            seen_journal_detailed: None,
             wizard_seen: None,
             focus_probe: None,
             max_texture_side: Some(MAX_TEXTURE_SIDE),
@@ -257,33 +264,28 @@ impl DeskApp {
         }
     }
 
-    /// For tests: the journal card's state (the real one has the data dir).
-    pub fn set_journal(&mut self, v: crate::journal::card::JournalView) {
-        crate::journal::set_detailed(v.detailed);
-        self.journal_view = v;
-    }
-
-    pub fn journal_view(&self) -> &crate::journal::card::JournalView {
-        &self.journal_view
+    /// For tests: the folder the journal card names.
+    pub fn set_journal_dir(&mut self, dir: Option<PathBuf>) {
+        self.journal_dir = dir;
     }
 
     fn on_journal(&mut self, ev: crate::journal::card::JournalEvent) {
         use crate::journal::card::JournalEvent;
         match ev {
             JournalEvent::OpenFolder => {
-                tracing::info!(target: "desk_ui::action", "journal.open_folder");
-                if let Some(d) = &self.journal_view.dir {
+                tracing::info!(target: "desk_ui::action", "journal: open folder");
+                if let Some(d) = &self.journal_dir {
                     open_in_system(d);
                 }
             }
             JournalEvent::SetDetailed(on) => {
-                // Said before a switch off silences the presses.
-                tracing::info!(target: "desk_ui::action", on, "journal.detailed");
-                // `settings.journal_detailed` is saved by desk-app once its
-                // journal lands (CONTRACTS «Журнал работы»); until then the
-                // switch holds for this run.
-                self.journal_view.detailed = on;
-                crate::journal::set_detailed(on);
+                // Saved with the rest of the settings; desk-app switches the
+                // journal's level when it stores them.
+                self.journal_detailed = on;
+                self.refresh_conn();
+                let mut next = (*self.conn.settings).clone();
+                next.journal_detailed = on;
+                self.send(vec![Command::SaveSettings(Box::new(next))]);
             }
         }
     }
@@ -417,6 +419,13 @@ impl DeskApp {
             self.seen_prefs = Some(stored);
             self.prefs = stored;
         }
+        if self.seen_journal_detailed != Some(c.settings.journal_detailed) {
+            self.seen_journal_detailed = Some(c.settings.journal_detailed);
+            self.journal_detailed = c.settings.journal_detailed;
+        }
+        if c.settings.journal_detailed != self.journal_detailed {
+            std::sync::Arc::make_mut(&mut c.settings).journal_detailed = self.journal_detailed;
+        }
         if crate::update::prefs_of(&c.settings) != self.prefs {
             let s = std::sync::Arc::make_mut(&mut c.settings);
             s.update_check = self.prefs.update_check;
@@ -447,7 +456,7 @@ impl DeskApp {
 
     fn send(&mut self, cmds: Vec<Command>) {
         for c in &cmds {
-            crate::journal::command(c, &self.conn.settings);
+            crate::journal::on_command(c);
         }
         match &self.handle {
             Some(h) => cmds.into_iter().for_each(|c| h.send(c)),
@@ -578,8 +587,11 @@ impl DeskApp {
                                         self.prefs,
                                         &mut update_cmds,
                                     );
-                                    journal_ev =
-                                        crate::journal::card::card(ui, &p, &self.journal_view);
+                                    let v = crate::journal::card::JournalView {
+                                        dir: self.journal_dir.clone(),
+                                        detailed: self.conn.settings.journal_detailed,
+                                    };
+                                    journal_ev = crate::journal::card::card(ui, &p, &v);
                                 }
                             } else {
                                 let ev = connect::wizard::page(
@@ -838,10 +850,12 @@ pub fn resolve_clock(opts: &WindowOpts) -> anyhow::Result<Clock> {
     }
 }
 
-/// Where the journal's files are: `<data>/logs` (`DESK_DATA_DIR` honoured).
+/// Where the journal's files are: this run's file's folder, else
+/// `<data>/logs` (the data dir the window's journal is opened in).
 fn journal_dir() -> Option<PathBuf> {
-    let data = desk_app::paths::data_dir(desk_app::paths::data_dir_from_env().as_deref())?;
-    Some(desk_app::paths::logs_dir(&data))
+    desk_app::journal::current_file()
+        .and_then(|f| f.parent().map(Path::to_path_buf))
+        .or_else(|| desk_app::paths::data_dir(None).map(|d| desk_app::journal::logs_dir(&d)))
 }
 
 /// Opens the window and blocks until it closes.
@@ -915,7 +929,7 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
             }
             app.perf = perf;
             app.bench = bench;
-            app.journal_view.dir = journal_dir();
+            app.journal_dir = journal_dir();
             if autochat {
                 let text = std::env::var("DESK_BENCH_AUTOCHAT_TEXT")
                     .ok()
