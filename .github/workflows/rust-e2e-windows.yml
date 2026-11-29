@@ -34,8 +34,9 @@ env:
   TVMCP_REPO: https://github.com/Miha21222/tradingview-mcp
   TVMCP_REV: a1c1bc1b7ab5519917a0db21a03fff9662e94680
   # Mesa llvmpipe for a VM without OpenGL 3 (pal1000/mesa-dist-win), pinned.
-  MESA_VERSION: ""
-  MESA_SHA256: ""
+  # Pinned from run 46267524602 (pal1000/mesa-dist-win «latest» on 2026-11-29).
+  MESA_VERSION: "26.3.1"
+  MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
 
 jobs:
   fresh-user:
@@ -174,6 +175,18 @@ jobs:
           $logs = "$env:APPDATA\strategy-desk-rs\logs"
           if (Test-Path $logs) { Copy-Item -Recurse $logs (Join-Path $env:E2E_DIR 'desk-logs') }
           & .github/e2e/summary.ps1 -Expect timezone, binary-run, vault-create, keyring, scheduler-register, scheduler-start, scheduler-unregister, provision-runtime, gui-mesa, gui-bench, gui-screenshot
+
+      # The artifacts' blob host may be unreachable for whoever reads the run
+      # (an agent behind an allowlist): the screenshot also goes into the log.
+      - name: Screenshot into the log (base64)
+        if: always()
+        run: |
+          $png = Join-Path $env:E2E_DIR 'gui-demo-screenshot.png'
+          if (-not (Test-Path $png)) { 'no screenshot'; exit 0 }
+          $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($png))
+          "SCREENSHOT-BEGIN $((Get-FileHash -Algorithm SHA256 $png).Hash.ToLowerInvariant()) $($b.Length)"
+          for ($i = 0; $i -lt $b.Length; $i += 4000) { 'B64 ' + $b.Substring($i, [Math]::Min(4000, $b.Length - $i)) }
+          'SCREENSHOT-END'
 
       - name: Artifacts
         if: always()

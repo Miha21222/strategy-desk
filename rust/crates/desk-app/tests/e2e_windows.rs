@@ -395,6 +395,16 @@ fn provision_runtime_builds_the_venv_from_the_payload() {
     let after = runtime::fact(&rt, Platform::Windows);
     assert!(after.provisioned, "{after:?}");
     let python = runtime::tools_python(&rt, "", Platform::Windows).unwrap();
+    let version = std::process::Command::new(&python)
+        .args(["-c", "import sys; print('%d.%d' % sys.version_info[:2])"])
+        .output()
+        .unwrap();
+    let version = String::from_utf8_lossy(&version.stdout).trim().to_string();
+    assert_eq!(
+        version,
+        runtime::PROVISION_PYTHON,
+        "the pinned interpreter, not uv's newest"
+    );
     let out = std::process::Command::new(&python)
         .args(["-c", TOOLS_IMPORT_CODE])
         .envs(runtime::runtime_env(&rt))
@@ -408,7 +418,7 @@ fn provision_runtime_builds_the_venv_from_the_payload() {
         String::from_utf8_lossy(&out.stderr)
     );
     println!(
-        "PASS provision-runtime: uv sync --frozen in {:.0} s, {} -> {}",
+        "PASS provision-runtime: uv sync --frozen, Python {version}, in {:.0} s, {} -> {}",
         t0.elapsed().as_secs_f64(),
         python.display(),
         said.trim()

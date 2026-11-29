@@ -14,7 +14,7 @@ param(
 $dir = $env:E2E_DIR
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $log = Join-Path $dir "step-$Name.log"
-$t0 = Get-Date
+$t0 = [DateTime]::UtcNow  # not local: a step may change the zone
 $status = 'PASS'
 $note = ''
 try {
@@ -35,7 +35,7 @@ try {
   }
   "$status ${Name}: $msg" | Out-File -Append -FilePath $log
 }
-$secs = [int]((Get-Date) - $t0).TotalSeconds
+$secs = [int]([DateTime]::UtcNow - $t0).TotalSeconds
 if ($status -eq 'PASS' -and (Test-Path $log)) {
   # The block's own one-line verdict (a «PASS …» line of the Rust test), if any.
   $own = Select-String -Path $log -Pattern '^PASS ' | Select-Object -Last 1

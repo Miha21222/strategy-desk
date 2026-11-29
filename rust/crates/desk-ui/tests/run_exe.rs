@@ -250,7 +250,12 @@ fn a_stored_sessionid_and_the_fake_claude_is_exit_0_with_its_output_logged() {
         .map(|(text, _)| text.lines().filter(|l| !l.trim().is_empty()).count())
         .unwrap_or(0);
     assert!(body >= 3, "the fake's text is logged ({body} lines): {log}");
-    assert!(log.trim_end().ends_with("== exit exit status: 0"), "{log}");
+    // `ExitStatus` prints «exit status: 0» on Unix, «exit code: 0» on Windows.
+    let last = log.trim_end().lines().last().unwrap_or_default();
+    assert!(
+        last.starts_with("== exit ") && last.ends_with(": 0"),
+        "{log}"
+    );
     assert!(
         !r.data().join("logs").join("run.lock").exists(),
         "the lock is released"
