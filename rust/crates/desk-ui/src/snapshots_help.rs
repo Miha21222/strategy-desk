@@ -23,7 +23,8 @@ fn view(state: UpdateState) -> UpdateView {
     }
 }
 
-/// Every state the block draws, with a name for the picture.
+/// Every state the block draws, with a name for the picture (Linux snapshots only).
+#[cfg(target_os = "linux")]
 fn states() -> Vec<(&'static str, UpdateState)> {
     vec![
         ("idle", UpdateState::Idle),
