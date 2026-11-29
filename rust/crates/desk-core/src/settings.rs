@@ -106,6 +106,13 @@ pub struct Settings {
     /// When the stored sessionid last passed `session_check`; `None` = never, or a new cookie.
     #[serde(deserialize_with = "lenient::de")]
     pub tv_session_verified_at: Option<DateTime<Utc>>,
+    /// Ask GitHub Releases for a new version once a day (`autoCheckUpdates`). Only the
+    /// check is automatic; the download and the install are each a press.
+    #[serde(deserialize_with = "on_by_default")]
+    pub update_check: bool,
+    /// The tray reminder before a window (TZ item 24). Off until the owner turns it on.
+    #[serde(deserialize_with = "lenient::de")]
+    pub tray_reminder: bool,
 }
 
 impl Default for Settings {
@@ -123,6 +130,8 @@ impl Default for Settings {
             setup_completed_at: None,
             tv_desktop_exe: String::new(),
             tv_session_verified_at: None,
+            update_check: true,
+            tray_reminder: false,
         }
     }
 }
@@ -248,6 +257,11 @@ pub fn import_electron(old: &Value) -> Settings {
         tv_desktop_exe: s("tvDesktopExe").unwrap_or_default(),
         // The cookie itself is not carried over, so neither is its check.
         tv_session_verified_at: None,
+        // `autoCheckUpdates` (default true); only an explicit `false` turns it off.
+        update_check: js::prop(Some(old), "autoCheckUpdates").and_then(Value::as_bool)
+            != Some(false),
+        // New in the Rust desk: the old app had no tray.
+        tray_reminder: false,
     }
 }
 
@@ -381,5 +395,30 @@ mod tests {
         assert_eq!(r.setup_skipped, [StepId::Tvmcp]);
         assert_eq!(Settings::from_json(b"{broken"), Settings::default());
         assert_eq!(Settings::from_json(b""), Settings::default());
+    }
+
+    // ---- stage 7: updates and the tray
+
+    #[test]
+    fn update_check_is_on_and_the_tray_off_unless_said_otherwise() {
+        let d = Settings::default();
+        assert!(d.update_check && !d.tray_reminder);
+        // A settings.json from before the fields, or with junk in them.
+        let old = Settings::from_json(br#"{"cdp_port": 9224}"#);
+        assert!(old.update_check && !old.tray_reminder);
+        let junk = Settings::from_json(br#"{"update_check": "no", "tray_reminder": 1}"#);
+        assert!(junk.update_check && !junk.tray_reminder);
+        let set = Settings {
+            update_check: false,
+            tray_reminder: true,
+            ..Settings::default()
+        };
+        assert_eq!(Settings::from_json(&serde_json::to_vec(&set).unwrap()), set);
+        // The Electron config: only an explicit `false` switches the check off.
+        assert!(!import_electron(&json!({"autoCheckUpdates": false})).update_check);
+        assert!(import_electron(&json!({"autoCheckUpdates": true})).update_check);
+        assert!(import_electron(&json!({"autoCheckUpdates": "x"})).update_check);
+        assert!(import_electron(&json!({})).update_check);
+        assert!(!import_electron(&json!({"autoCheckUpdates": true})).tray_reminder);
     }
 }
