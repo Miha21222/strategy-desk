@@ -205,7 +205,7 @@ pub mod trace {
             seen.push(phase);
         }
         let ms = (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0;
-        tracing::info!(target: "desk_ui::startup", phase, ms, "startup phase");
+        tracing::info!(target: "desk_ui::startup", phase, ms, "startup: phase");
     }
 
     /// A repeated event (decode, upload, free): printed every time.

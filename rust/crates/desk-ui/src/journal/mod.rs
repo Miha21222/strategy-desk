@@ -445,7 +445,8 @@ impl Observer {
     }
 
     fn update(&mut self, up: &Arc<UpdateView>) {
-        if ptr(up) == self.update_ptr {
+        // `current` is empty until desk-app's first snapshot: nothing to say yet.
+        if ptr(up) == self.update_ptr || up.current.is_empty() {
             return;
         }
         self.update_ptr = ptr(up);
@@ -560,7 +561,7 @@ fn start_memory_thread() {
                 target: "desk_ui::memory",
                 private_mb = m.private_mb.map(|v| (v * 10.0).round() / 10.0),
                 ws_mb = m.ws_mb.map(|v| (v * 10.0).round() / 10.0),
-                "memory"
+                "memory: sample"
             );
             std::thread::sleep(MEMORY_EVERY);
         });
