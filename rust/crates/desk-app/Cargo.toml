@@ -23,6 +23,20 @@ dirs = "6"
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 include_dir = { version = "0.7", optional = true }
+# Stage 7 (updates, the uv download): sha2 for the checksums; flate2 (already in
+# the tree through png) to unpack the uv wheel. ureq is below, per target.
+sha2 = "0.11"
+flate2 = "1"
+
+# The only HTTP client (stage 7), no gzip/json/cookies. Windows: the OS's own
+# TLS (schannel through native-tls) and its certificate store; rustls + ring +
+# platform-verifier measured +2.0 MB on the exe (2026-11-29, Linux release),
+# schannel costs next to nothing and sees an antivirus's or a company's root.
+# Elsewhere (dev, CI tests on Linux): rustls with the platform verifier.
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [features]
 # Compile the vault template in from resources/vault-template (staged by

@@ -1,0 +1,32 @@
+# Every outside input the Rust desk's release depends on, pinned, in ONE place.
+#
+# Read by: desk-app (`desk_app::pins`, include_str! at compile time: the uv the
+# provision-runtime task downloads), scripts/rust/build-installer.ps1 (the tvmcp
+# payload) and .github/workflows/rust-release.yml (`uv lock --check`).
+#
+# Format: flat `key = "value"` lines only (valid TOML, but parsed by a 20-line
+# reader on every side, so no tables, arrays or multi-line strings).
+#
+# Changing a pin = edit here, run `cargo test -p desk-app pins` and the release
+# workflow (its `uv lock --check` step proves the new tvmcp commit and the new uv
+# agree). The sha256 values come from PyPI's JSON API
+# (https://pypi.org/pypi/uv/<version>/json, `digests.sha256`) and were checked
+# against the downloaded file; `uv_exe_sha256` is the hash of the member itself.
+
+# tvmcp: the MCP server + vault tools' Python environment (public repo).
+tvmcp_repo = "https://github.com/Miha21222/tradingview-mcp.git"
+tvmcp_commit = "a1c1bc1b7ab5519917a0db21a03fff9662e94680"
+
+# uv: NOT shipped in the installer (~33 MB, twice the installer budget). The
+# provision-runtime task downloads this wheel (a zip), checks both hashes and
+# keeps uv.exe under <data>/py/uv/<version>/. Official astral-sh build on PyPI.
+uv_version = "0.13.10"
+uv_url = "https://files.pythonhosted.org/packages/cf/e4/d0704c116ada58e8450890e2defaaf2f07e8d264cf94669210e0823fbcb2/uv-0.13.10-py3-none-win_amd64.whl"
+uv_sha256 = "d87b9cf8165f2b3cc596e856b5bf794da9cfad6d1b110ca9d87eed42a15b3684"
+uv_member = "uv-0.13.10.data/scripts/uv.exe"
+uv_exe_sha256 = "9f9f3631112f847c81b2063637ce01f4dd8d65e8ac2a8f4bb1c121f7effa5c76"
+
+# The same uv for Linux CI (`uv lock --check` on the release workflow runs on
+# Windows; this is for a local check on Linux only).
+uv_linux_url = "https://files.pythonhosted.org/packages/8b/99/fad906311e48fce22e4db71ee4c3df29bdb17b29eb36878f52b8dcd79237/uv-0.13.10-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl"
+uv_linux_sha256 = "7cc9c41b43d583e34c781fd3446405b06e9c5fa2db468ce2a534d353db6429e5"

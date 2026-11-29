@@ -43,6 +43,8 @@ pub struct Ops {
     pub tasks_dirty: bool,
     exe: Option<PathBuf>,
     launch: ClaudeLaunch,
+    /// The network of the uv download (the app shares its updater's client).
+    pub http: Arc<dyn crate::fetch::Http>,
 }
 
 impl Ops {
@@ -73,6 +75,7 @@ impl Ops {
             tasks_dirty: false,
             exe,
             launch,
+            http: crate::fetch::default_http(),
         };
         (
             ops,
@@ -234,7 +237,7 @@ impl Ops {
                     tasks::Plan::VaultCreate { .. } => After::Nothing,
                 };
                 self.tasks.start(id, plan.shown());
-                let running = tasks::start(id, plan, template, forward);
+                let running = tasks::start(id, plan, template, Arc::clone(&self.http), forward);
                 self.running.insert(id, (running, after));
             }
         }
