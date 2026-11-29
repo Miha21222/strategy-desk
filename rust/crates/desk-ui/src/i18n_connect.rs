@@ -228,6 +228,19 @@ pub(crate) static CONNECT: &[(&str, &str)] = &[
     ("tray.toast.review", "Итог дня — что было у тебя сегодня?"),
     ("tray.open", "Открыть"),
     ("tray.quit", "Выход"),
+    ("journal.title", "Журнал работы"),
+    (
+        "journal.hint",
+        "Desk записывает, что делал: по файлу на каждый запуск · если что-то пошло не так, пришли файл за тот день.",
+    ),
+    ("journal.open", "Открыть папку"),
+    ("journal.noDir", "Папки нет · журнал пишется в данные Desk"),
+    ("journal.detailed", "Подробный журнал"),
+    (
+        "journal.detailedHint",
+        "Каждое нажатие, переход и задача · выключишь, и останутся запуск, ошибки и сводка раз в минуту.",
+    ),
+    ("journal.never", "Никогда не пишется: пароли, sessionid, текст чатов и ответов."),
 ];
 
 /// Rewrites of ru.ts keys (checked before them).

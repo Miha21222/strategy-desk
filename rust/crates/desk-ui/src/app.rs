@@ -90,6 +90,11 @@ pub struct DeskApp {
     tray: crate::tray::Tray,
     /// Update commands as they went out (tests; desk-app has none yet).
     pub update_sent: Vec<UpdateCommand>,
+    /// The work journal: what changed from frame to frame, and the card.
+    journal: crate::journal::Observer,
+    journal_view: crate::journal::card::JournalView,
+    /// The wizard page last journaled: (index, checks pointer) → its id.
+    wizard_seen: Option<(usize, usize, Option<desk_core::wizard::StepId>)>,
     /// Last «window focused» probe (s of egui time), to debounce.
     focus_probe: Option<f64>,
     /// See `raw_input_hook`; `None` = the driver's limit.
@@ -119,6 +124,7 @@ fn start_app_async(vault: Option<PathBuf>) -> mpsc::Receiver<std::io::Result<App
         });
     if let Err(e) = spawned {
         eprintln!("strategy-desk: could not start desk-app: {e}");
+        tracing::error!(target: "desk_ui::session", error = %e, "desk-app did not start");
     }
     rx
 }
@@ -177,6 +183,9 @@ impl DeskApp {
             notes: crate::update::view::NotesCache::default(),
             tray: crate::tray::Tray::default(),
             update_sent: Vec::new(),
+            journal: crate::journal::Observer::default(),
+            journal_view: crate::journal::card::JournalView::default(),
+            wizard_seen: None,
             focus_probe: None,
             max_texture_side: Some(MAX_TEXTURE_SIDE),
             pending: None,
@@ -248,11 +257,97 @@ impl DeskApp {
         }
     }
 
+    /// For tests: the journal card's state (the real one has the data dir).
+    pub fn set_journal(&mut self, v: crate::journal::card::JournalView) {
+        crate::journal::set_detailed(v.detailed);
+        self.journal_view = v;
+    }
+
+    pub fn journal_view(&self) -> &crate::journal::card::JournalView {
+        &self.journal_view
+    }
+
+    fn on_journal(&mut self, ev: crate::journal::card::JournalEvent) {
+        use crate::journal::card::JournalEvent;
+        match ev {
+            JournalEvent::OpenFolder => {
+                tracing::info!(target: "desk_ui::action", "journal.open_folder");
+                if let Some(d) = &self.journal_view.dir {
+                    open_in_system(d);
+                }
+            }
+            JournalEvent::SetDetailed(on) => {
+                // Said before a switch off silences the presses.
+                tracing::info!(target: "desk_ui::action", on, "journal.detailed");
+                // `settings.journal_detailed` is saved by desk-app once its
+                // journal lands (CONTRACTS «Журнал работы»); until then the
+                // switch holds for this run.
+                self.journal_view.detailed = on;
+                crate::journal::set_detailed(on);
+            }
+        }
+    }
+
+    /// What the journal compares from frame to frame.
+    fn journal_seen(&mut self) -> crate::journal::Seen {
+        use crate::journal::{Screen, Seen, ShotList};
+        let screen = match &self.chat.page {
+            Page::Day if self.screen.lightbox.is_some() => Screen::Shot,
+            Page::Day => Screen::Day,
+            Page::Chat(_) => Screen::Chat,
+            Page::Settings if self.cui.tab == SettingsTab::Diagnostics => Screen::Diagnostics,
+            Page::Settings => Screen::Settings,
+            Page::Wizard => Screen::Wizard,
+            Page::Help => Screen::Help,
+        };
+        let wizard_step = if screen == Screen::Wizard {
+            // The visible pages are a Vec: worked out again only on a change.
+            let key = (
+                self.cui.wizard.step,
+                Arc::as_ptr(&self.conn.checks) as usize,
+            );
+            match self.wizard_seen {
+                Some((i, c, id)) if (i, c) == key => id,
+                _ => {
+                    let id = connect::wizard::steps(&self.conn).get(key.0).copied();
+                    self.wizard_seen = Some((key.0, key.1, id));
+                    id
+                }
+            }
+        } else {
+            None
+        };
+        Seen {
+            screen,
+            date: self.screen.date,
+            win: self.screen.win,
+            shot: self
+                .screen
+                .lightbox
+                .as_ref()
+                .map(|l| (ShotList::new(&l.key), l.index)),
+            wizard_step,
+        }
+    }
+
     /// A tray event: bring the window up (on a day, for a reminder) or quit.
     fn on_tray(&mut self, ctx: &egui::Context, ev: crate::tray::TrayEvent) {
         use crate::tray::TrayEvent;
         match ev {
-            TrayEvent::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            TrayEvent::Quit => tracing::info!(target: "desk_ui::tray", "tray quit"),
+            TrayEvent::Open => tracing::info!(target: "desk_ui::tray", "tray open"),
+            TrayEvent::OpenDay(d, w) => tracing::info!(
+                target: "desk_ui::tray",
+                date = %d,
+                window = w.as_str(),
+                "reminder clicked"
+            ),
+        }
+        match ev {
+            TrayEvent::Quit => {
+                crate::journal::set_end_reason(crate::journal::EndReason::TrayQuit);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+            }
             TrayEvent::Open | TrayEvent::OpenDay(..) => {
                 if let TrayEvent::OpenDay(date, win) = ev {
                     self.chat.page = Page::Day;
@@ -351,6 +446,9 @@ impl DeskApp {
     }
 
     fn send(&mut self, cmds: Vec<Command>) {
+        for c in &cmds {
+            crate::journal::command(c, &self.conn.settings);
+        }
         match &self.handle {
             Some(h) => cmds.into_iter().for_each(|c| h.send(c)),
             None => self.sent.extend(cmds),
@@ -363,6 +461,7 @@ impl DeskApp {
         let mut actions = Vec::new();
         let mut conn_actions = Vec::new();
         let mut update_cmds = Vec::new();
+        let mut journal_ev = None;
         self.chat.sync(&self.chats, &mut actions);
         let today = desk_core::windows::kyiv_now(self.clock.now()).date;
         if self.applied_look != (self.theme, self.scale) {
@@ -479,6 +578,8 @@ impl DeskApp {
                                         self.prefs,
                                         &mut update_cmds,
                                     );
+                                    journal_ev =
+                                        crate::journal::card::card(ui, &p, &self.journal_view);
                                 }
                             } else {
                                 let ev = connect::wizard::page(
@@ -530,6 +631,9 @@ impl DeskApp {
         self.send_chat(actions);
         self.send_conn(conn_actions);
         self.send_update(update_cmds);
+        if let Some(ev) = journal_ev {
+            self.on_journal(ev);
+        }
         if self.applied_look != (self.theme, self.scale) {
             ui.ctx().request_repaint();
         }
@@ -569,6 +673,12 @@ fn fit_to_monitor(inner: egui::Vec2, monitor: egui::Vec2) -> Option<egui::Vec2> 
 impl eframe::App for DeskApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.frames += 1;
+        // `cpu_usage` is the previous frame (ui + tessellation + paint).
+        self.journal
+            .on_frame(ctx, frame.info().cpu_usage.map(|s| s * 1000.0));
+        if self.frames == 1 {
+            self.journal.env(ctx, crate::journal::gl_strings(frame));
+        }
         if self.frames == 1 {
             // 1280×860 does not fit a 1024×768 screen (seen on the e2e VM, and
             // small laptops exist): shrink and re-centre once, on the first frame.
@@ -599,6 +709,7 @@ impl eframe::App for DeskApp {
                 Ok(Err(e)) => {
                     self.pending = None;
                     eprintln!("strategy-desk: background thread: {e}");
+                    tracing::error!(target: "desk_ui::session", error = %e, "desk-app did not start");
                 }
                 Err(mpsc::TryRecvError::Empty) => {
                     // Not there yet: look again soon (the helper thread
@@ -614,6 +725,8 @@ impl eframe::App for DeskApp {
         self.refresh_chats();
         self.refresh_conn();
         self.refresh_update();
+        let seen = self.journal_seen();
+        self.journal.after(seen, &self.snap, &self.chats);
         // The tray follows its setting; its events come back here.
         let settings = Arc::clone(&self.snap.settings);
         self.tray.sync(ctx, self.prefs.tray_reminder, &settings);
@@ -677,6 +790,7 @@ fn open_in_system(path: &Path) {
     let r = std::process::Command::new("xdg-open").arg(path).spawn();
     if let Err(e) = r {
         eprintln!("strategy-desk: could not open {}: {e}", path.display());
+        tracing::warn!(target: "desk_ui::action", error = %e, "could not open a file or folder");
     }
 }
 
@@ -722,6 +836,12 @@ pub fn resolve_clock(opts: &WindowOpts) -> anyhow::Result<Clock> {
             .map(Clock::Fixed)
             .ok_or_else(|| anyhow::anyhow!("--now: cannot read {s:?} (try 2026-10-26T09:40)")),
     }
+}
+
+/// Where the journal's files are: `<data>/logs` (`DESK_DATA_DIR` honoured).
+fn journal_dir() -> Option<PathBuf> {
+    let data = desk_app::paths::data_dir(desk_app::paths::data_dir_from_env().as_deref())?;
+    Some(desk_app::paths::logs_dir(&data))
 }
 
 /// Opens the window and blocks until it closes.
@@ -795,6 +915,7 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
             }
             app.perf = perf;
             app.bench = bench;
+            app.journal_view.dir = journal_dir();
             if autochat {
                 let text = std::env::var("DESK_BENCH_AUTOCHAT_TEXT")
                     .ok()

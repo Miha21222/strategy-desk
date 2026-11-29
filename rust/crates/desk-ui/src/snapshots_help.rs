@@ -182,6 +182,107 @@ fn the_guide_shows_the_rust_desk_and_gives_its_pictures_back() {
     );
 }
 
+#[test]
+fn the_journal_card_says_where_and_switches_the_detail() {
+    use crate::journal::card::JournalView;
+    let _g = crate::journal::tests::DETAILED_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut h = settings_with(UpdateState::UpToDate);
+    h.state_mut().set_journal(JournalView {
+        dir: Some(std::path::PathBuf::from("/data/strategy-desk-rs/logs")),
+        detailed: true,
+    });
+    h.run();
+    for s in [
+        "Журнал работы",
+        "Открыть папку",
+        "/data/strategy-desk-rs/logs",
+        "Никогда не пишется: пароли, sessionid, текст чатов и ответов.",
+    ] {
+        assert!(has(&h, s), "missing: {s}");
+    }
+    h.get_by_label("Подробный журнал").click();
+    h.run();
+    assert!(!h.state().journal_view().detailed);
+    assert!(!crate::journal::detailed());
+    h.get_by_label("Подробный журнал").click();
+    h.run();
+    assert!(h.state().journal_view().detailed && crate::journal::detailed());
+    // Nothing went to desk-app: the switch is the UI's until the setting lands.
+    let saved = h
+        .state()
+        .sent
+        .iter()
+        .any(|c| matches!(c, desk_app::Command::SaveSettings(_)));
+    assert!(!saved, "{:?}", h.state().sent);
+
+    // The card alone: no folder = the button is off; a folder = it answers.
+    for (dir, enabled) in [(None, false), (Some("/x/logs"), true)] {
+        let v = JournalView {
+            dir: dir.map(std::path::PathBuf::from),
+            detailed: true,
+        };
+        let mut h = journal_harness(Theme::Light, v);
+        h.run();
+        let b = h.get_by_label("Открыть папку");
+        assert_eq!(!b.accesskit_node().is_disabled(), enabled);
+        b.click();
+        h.run();
+        let want = enabled.then_some(crate::journal::card::JournalEvent::OpenFolder);
+        assert_eq!(h.state().1, want);
+    }
+}
+
+type JournalState = (
+    crate::journal::card::JournalView,
+    Option<crate::journal::card::JournalEvent>,
+);
+
+fn journal_harness(
+    theme: Theme,
+    v: crate::journal::card::JournalView,
+) -> Harness<'static, JournalState> {
+    Harness::builder()
+        .with_size(egui::vec2(720.0, 250.0))
+        .with_theme(theme)
+        .with_context_setup(crate::snapshots::setup)
+        .build_ui_state(
+            |ui, st: &mut JournalState| {
+                let p = crate::theme::Palette::of(ui);
+                egui::Frame::new()
+                    .fill(p.bg_chat)
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        if let Some(ev) = crate::journal::card::card(ui, &p, &st.0) {
+                            st.1 = Some(ev);
+                        }
+                    });
+            },
+            (v, None),
+        )
+}
+
+/// The journal card in both themes.
+#[cfg(target_os = "linux")]
+#[test]
+fn journal_snapshots() {
+    let mut results = egui_kittest::SnapshotResults::new();
+    for theme in [Theme::Dark, Theme::Light] {
+        let v = crate::journal::card::JournalView {
+            dir: Some(std::path::PathBuf::from(
+                "/home/trader/.local/share/strategy-desk-rs/logs",
+            )),
+            detailed: true,
+        };
+        let mut h = journal_harness(theme, v);
+        h.run();
+        let name = format!("journal_{}", theme_name(theme));
+        results.add(h.try_snapshot_options(name, &snapshot_options()));
+    }
+}
+
 /// «Справка» in both themes (the first screen).
 #[cfg(target_os = "linux")]
 #[test]

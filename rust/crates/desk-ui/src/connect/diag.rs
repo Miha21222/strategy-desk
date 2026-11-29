@@ -310,26 +310,29 @@ pub fn task_status(p: &Palette, tv: &TaskState) -> (String, Color32) {
     }
     match tv.ok {
         Some(true) => (t("conn.task.done").to_owned(), p.ok),
-        Some(false) => {
-            // A key with no Russian text yet still says something in words.
-            let known = !tv.error_key.is_empty() && t(&tv.error_key) != tv.error_key.as_str();
-            let (key, detail) = if known {
-                (tv.error_key.as_str(), tv.error_detail.clone())
-            } else if tv.error_key.is_empty() {
-                ("task.error.failed", tv.error_detail.clone())
-            } else {
-                (
-                    "task.error.failed",
-                    format!("{} {}", tv.error_key, tv.error_detail)
-                        .trim()
-                        .to_owned(),
-                )
-            };
-            let vars = BTreeMap::from([("detail".to_owned(), detail)]);
-            (say(key, &vars), p.err)
-        }
+        Some(false) => (task_failure(tv), p.err),
         None => (String::new(), p.fg_muted),
     }
+}
+
+/// The words a failed task shows (also what the journal records).
+pub fn task_failure(tv: &TaskState) -> String {
+    // A key with no Russian text yet still says something in words.
+    let known = !tv.error_key.is_empty() && t(&tv.error_key) != tv.error_key.as_str();
+    let (key, detail) = if known {
+        (tv.error_key.as_str(), tv.error_detail.clone())
+    } else if tv.error_key.is_empty() {
+        ("task.error.failed", tv.error_detail.clone())
+    } else {
+        (
+            "task.error.failed",
+            format!("{} {}", tv.error_key, tv.error_detail)
+                .trim()
+                .to_owned(),
+        )
+    };
+    let vars = BTreeMap::from([("detail".to_owned(), detail)]);
+    say(key, &vars)
 }
 
 /// A coloured dot (the lights).

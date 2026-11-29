@@ -61,13 +61,25 @@ fn main() -> ExitCode {
     desk_ui::perf::trace::mark("main");
 
     match cli::parse(std::env::args_os().skip(1)) {
-        Ok(Cli::Window(opts)) => match desk_ui::app::run(started, opts) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("strategy-desk: {e:#}");
-                ExitCode::FAILURE
+        Ok(Cli::Window(opts)) => {
+            // A Windows shutdown ends the process without returning here.
+            desk_ui::journal::watch_os_session();
+            let r = desk_ui::app::run(started, opts);
+            if let Err(e) = &r {
+                let error = format!("{e:#}");
+                tracing::error!(target: "desk_ui::session", error, "the window failed");
             }
-        },
+            // window_closed, tray_quit (set by the tray), os_shutdown (set and
+            // journaled by the session watch, which wins).
+            desk_ui::journal::session_end();
+            match r {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("strategy-desk: {e:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Cli::Run { window, date }) => {
             // Both seams are for the binary-level tests (CONTRACTS «Тестовые
             // швы»); a scheduled run sets neither and gets the platform data

@@ -26,6 +26,9 @@ wgpu = ["eframe/wgpu"]
 desk-core.workspace = true
 desk-app.workspace = true
 anyhow.workspace = true
+# The work journal: desk-app installs the subscriber (desk_app::journal);
+# the UI only emits events (targets desk_ui::*).
+tracing = "0.1"
 chrono.workspace = true
 # PNG screenshots are decoded off the UI thread; `png` alone, not `image`.
 png = "0.18"

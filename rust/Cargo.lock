@@ -716,6 +716,7 @@ dependencies = [
  "pulldown-cmark",
  "rfd",
  "serde_json",
+ "tracing",
  "windows-sys 0.61.2",
 ]
 

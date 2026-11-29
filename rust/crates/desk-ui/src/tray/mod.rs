@@ -99,11 +99,15 @@ impl Tray {
         });
         match win::start(Arc::clone(&shared)) {
             Some(h) => {
+                tracing::info!(target: "desk_ui::tray", "tray on");
                 self.handle = Some(h);
                 self.shared = Some(shared);
                 self.rx = Some(rx);
             }
-            None => self.failed = true,
+            None => {
+                tracing::warn!(target: "desk_ui::tray", "no tray icon (no notification area?)");
+                self.failed = true
+            }
         }
     }
 
@@ -114,6 +118,7 @@ impl Tray {
     pub fn stop(&mut self) {
         #[cfg(windows)]
         if let Some(h) = self.handle.take() {
+            tracing::info!(target: "desk_ui::tray", "tray off");
             h.stop();
         }
         #[cfg(windows)]

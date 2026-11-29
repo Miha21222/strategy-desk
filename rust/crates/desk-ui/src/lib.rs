@@ -12,6 +12,7 @@ pub mod help;
 pub mod i18n;
 mod i18n_connect;
 mod i18n_ru;
+pub mod journal;
 pub mod opts;
 pub mod perf;
 pub mod screen;
