@@ -2,6 +2,8 @@
 
 Методика к таблице «Метрики» из `docs/rust/TEAM.md`. Пишет и меняет QA · перформанс. Инструменты лежат в `rust/crates/desk-bench/` и `scripts/rust/`, отчёты в `docs/rust/perf/`.
 
+> С 0.3.0 Electron-кода в репозитории нет. Пути `src/…`, `scripts/preview/…`, `workflows/…` здесь — история: `git show v0.2.3:<путь>`. Генераторы эталонов (`rust/fixtures/tools/*.ts`, `capture-*.sh`) — в коммите `346b611`; эталоны заморожены (`rust/fixtures/golden/README.md`).
+
 ## Где цифры честные
 
 Считаются только замеры `scripts/rust/bench.ps1` на ноутбуке владельца. У таких отчётов `"representative": true`. Облачный Linux-бокс делит CPU с другими, у него нет окна и нет Defender, поэтому его отчёт (`perf-sample`, `"representative": false`) показывает только одно: стенд работает. `report.py` и дашборд пишут это крупно.

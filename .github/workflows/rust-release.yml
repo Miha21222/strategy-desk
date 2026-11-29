@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to stamp (empty = the workspace version, e.g. 0.3.0-dev)"
+        description: "Version to stamp (empty = the workspace version of rust/Cargo.toml)"
         required: false
         default: ""
 

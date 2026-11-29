@@ -9,7 +9,7 @@
 //! * a non-empty folder that is not a vault is refused.
 //!
 //! The template is compiled in with the `vault-template` feature from
-//! `resources/vault-template` (staged by `scripts/stage-vault.mjs`, stage 7);
+//! `resources/vault-template` (staged by `scripts/rust/build-installer.ps1`, step 3);
 //! without it the built-in template is empty and the task refuses.
 
 use std::collections::BTreeSet;

@@ -85,6 +85,18 @@ fn main() -> ExitCode {
             // швы»); a scheduled run sets neither and gets the platform data
             // dir and the Credential Manager.
             let data_dir = desk_app::paths::data_dir_from_env();
+            // ---- session journal of the headless run (desk-app owns this
+            // block; CONTRACTS «Журнал работы»). Detailed until the run has
+            // read the settings (`run` then applies `journal_detailed`).
+            let mut journal = desk_app::paths::data_dir(data_dir.as_deref()).map(|d| {
+                desk_app::journal::init(
+                    desk_app::journal::SessionKind::Run(window),
+                    &d,
+                    desk_app::journal::JournalLevel::Detailed,
+                )
+            });
+            desk_ui::perf::trace::mark("journal");
+            // ---- end of the journal block
             let secrets = desk_app::secrets::store_for_run(data_dir.as_deref());
             let code = desk_app::run::run(desk_app::run::RunArgs {
                 window,
@@ -94,6 +106,9 @@ fn main() -> ExitCode {
                 secrets: secrets.as_ref(),
                 claude: Default::default(),
             });
+            if let Some(j) = journal.as_mut() {
+                j.end(&format!("exit {code}"));
+            }
             ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
         Ok(Cli::Help) => {

@@ -3,7 +3,7 @@
 //!
 //! * the OLD app's fold of the same streams (rust/fixtures/chat/expected/*.json,
 //!   made by rust/fixtures/tools/capture-chat.sh from drivers/claude.ts +
-//!   agent.ts + app.tsx) — TEAM.md rule 4, Rust against the old behaviour; and
+//!   agent.ts + app.tsx; frozen since 0.3.0, see rust/fixtures/golden/README.md) — TEAM.md rule 4, Rust against the old behaviour; and
 //! * the TZ / CONTRACTS rules where the old behaviour is a bug (marked
 //!   «decided» below and in docs/rust/TEST_PLAN.md, quirks C1–C6).
 //!

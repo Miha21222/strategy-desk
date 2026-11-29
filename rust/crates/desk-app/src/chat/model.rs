@@ -63,6 +63,42 @@ pub enum ChatCommand {
     },
 }
 
+impl ChatCommand {
+    /// The journal's name of the command.
+    pub fn name(&self) -> &'static str {
+        match self {
+            ChatCommand::New { .. } => "Chat.New",
+            ChatCommand::OpenMacro { .. } => "Chat.OpenMacro",
+            ChatCommand::Open { .. } => "Chat.Open",
+            ChatCommand::Send { .. } => "Chat.Send",
+            ChatCommand::SendMacro { .. } => "Chat.SendMacro",
+            ChatCommand::Run { .. } => "Chat.Run",
+            ChatCommand::Stop { .. } => "Chat.Stop",
+            ChatCommand::Rename { .. } => "Chat.Rename",
+            ChatCommand::Delete { .. } => "Chat.Delete",
+        }
+    }
+
+    /// Small arguments for the journal: ids, dates and LENGTHS — never the
+    /// text of a message or a title.
+    pub fn log_args(&self) -> String {
+        let len = |t: &str| t.chars().count();
+        match self {
+            ChatCommand::New { kind } => format!("kind={kind:?}"),
+            ChatCommand::OpenMacro { date } => format!("date={date}"),
+            ChatCommand::Open { chat_id }
+            | ChatCommand::Stop { chat_id }
+            | ChatCommand::Delete { chat_id } => format!("chat={chat_id}"),
+            ChatCommand::Send { chat_id, text } => format!("chat={chat_id} text_len={}", len(text)),
+            ChatCommand::SendMacro { date, text } => format!("date={date} text_len={}", len(text)),
+            ChatCommand::Run { window, date } => format!("window={} date={date}", window.as_str()),
+            ChatCommand::Rename { chat_id, title } => {
+                format!("chat={chat_id} title_len={}", len(title))
+            }
+        }
+    }
+}
+
 /// One chat in the list.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChatMeta {

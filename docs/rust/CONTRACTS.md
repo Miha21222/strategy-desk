@@ -2,6 +2,8 @@
 
 Меняет только тимлид. Агент, которому нужно другое, пишет это в отчёте.
 
+> С 0.3.0 Electron-кода в репозитории нет. Пути `src/…`, `scripts/preview/…`, `workflows/…` здесь — история: `git show v0.2.3:<путь>`. Генераторы эталонов (`rust/fixtures/tools/*.ts`, `capture-*.sh`) — в коммите `346b611`; эталоны заморожены (`rust/fixtures/golden/README.md`).
+
 ## desk-core (чисто, без I/O)
 
 Модули и что в них переезжает из TS:
@@ -160,7 +162,7 @@ desk-app (I/O):
 - `tv_launch`: запуск TradingView Desktop (MSIX) с `--remote-debugging-port`, никогда не убивает запущенный.
 - `tasks`: `TaskId` (claude_install, claude_login, provision_runtime, vault_create, session_check, scheduler_register, scheduler_unregister); UI называет id, не команду; вывод построчно в снимок; ввод в stdin только для claude_login.
 - `runtime`: среда Python для tvmcp и скриптов vault — `uv sync --frozen` в `%APPDATA%\strategy-desk-rs\py` (внешний режим: готовый checkout + uv в PATH — как `preferExternal`).
-- `vault_template`: создание vault из шаблона, только недостающие файлы, ничего не перезаписывать; шаблон вшивается `include_dir` из `resources/vault-template`, если он подготовлен (`scripts/stage-vault.mjs`), иначе пустой — это этап 7.
+- `vault_template`: создание vault из шаблона, только недостающие файлы, ничего не перезаписывать; шаблон вшивается `include_dir` из `resources/vault-template`, если он подготовлен (`scripts/rust/build-installer.ps1`, шаг 3), иначе пустой.
 - `scheduler`: задачи Планировщика Windows через `schtasks`/PowerShell на `strategy-desk.exe run --window <eu|us|review>` в минуты из `planned_runs`; cookie в реестре больше не пишется.
 - `run`: безоконный режим `strategy-desk run --window eu|us|review [--date D]`: настройки + sessionid из keyring + `macro_env`, `due_window`, затем `claude -p` с `run_command`, лог в `%APPDATA%\strategy-desk-rs\logs\run-<D>-<w>.log`, код выхода 0/1.
 
@@ -214,14 +216,14 @@ pub enum UpdateBlock { ChatRunning, TaskRunning, ReviewRunning }   // в это�
   Релизы Electron (`Strategy-Desk-<v>-x64.exe`, `latest.yml`) по имени не подходят никогда; понижения версии нет.
 - `.sha256` — одна строка `<64 hex>  <имя установщика>` (формат sha256sum, как у релизов Electron); BOM/CRLF допустимы, чужое имя = нет суммы.
 - Скачивание: `<data>\updates\<имя>.part` → sha256 → переименование; старые файлы в `updates\` удаляются. Файл под настоящим именем всегда проверен.
-- Текущая версия: `DESK_VERSION` при сборке (ставит `build-installer.ps1`), иначе версия workspace (`0.3.0-dev`). `DESK_UPDATE_PRETEND=<версия>` в окружении делает её старше — так владелец проверяет весь путь на настоящем релизе.
+- Текущая версия: `DESK_VERSION` при сборке (ставит `build-installer.ps1`), иначе версия workspace (`rust/Cargo.toml`, с 0.3.0 — `0.3.0`). `DESK_UPDATE_PRETEND=<версия>` в окружении делает её старше — так владелец проверяет весь путь на настоящем релизе.
 - HTTP: `ureq` 3; на Windows TLS самой системы (schannel через native-tls) и её хранилище корней — антивирус с проверкой HTTPS кладёт свой корень туда; rustls + ring стоили бы +2,0 МБ exe. На Linux (dev, тесты) — rustls + platform-verifier. `HTTPS_PROXY` из окружения. Клиент создаётся при первом запросе, не на старте.
 
 ### Установщик (`rust/packaging/installer.nsi`)
 
 - Per-user, без UAC: `%LOCALAPPDATA%\Programs\<SD_DIRNAME>`, ярлык в меню «Пуск», запись в HKCU `…\Uninstall\StrategyDeskRs`.
   Раскладка: `strategy-desk.exe`, `tvmcp\` (pyproject + uv.lock + исходники), `uninstall.exe`. uv в поставке нет.
-- **`SD_DIRNAME` = «Strategy Desk RS» на время этапа 7**: Electron стоит в `%LOCALAPPDATA%\Programs\Strategy Desk` со своим `resources\tvmcp`; общая папка значила бы, что любой из двух деинсталляторов ломает второе приложение. Этап 8 меняет один параметр (`-DirName` в `build-installer.ps1`).
+- **`SD_DIRNAME` = «Strategy Desk RS», и в 0.3.0 тоже**: Electron стоит в `%LOCALAPPDATA%\Programs\Strategy Desk` со своим `resources\tvmcp` и на время перехода остаётся установленным; общая папка значила бы, что любой из двух деинсталляторов ломает второе приложение. Обновление ставится в папку из `InstallDirRegKey`, поэтому переименование позже — это миграция, а не параметр `-DirName`.
 - Ключи: `/S` (тихо), `/D=<папка>` (последним, без кавычек), `/RELAUNCH` (запустить Desk после установки — так зовёт updater). Установка поверх запущенного Desk ждёт до 60 с, пока exe освободится; потом спрашивает (тихо: код 2, ничего не заменено).
 - Деинсталлятор: спрашивает про `%APPDATA%\strategy-desk-rs\py` (тихо = оставить, `/REMOVERUNTIME` = удалить), удаляет задачи Планировщика `Strategy Desk *`, которые запускают ИМЕННО этот exe; настройки, чаты, логи и vault не трогает.
 
@@ -230,4 +232,63 @@ pub enum UpdateBlock { ChatRunning, TaskRunning, ReviewRunning }   // в это�
 - `tvmcp_repo` + `tvmcp_commit` (сейчас `a1c1bc1`, 2026-09-22), `uv_version` (0.13.10), `uv_url`, `uv_sha256`, `uv_member`, `uv_exe_sha256`. Читают: `desk_app::pins` (`include_str!`), `build-installer.ps1`, релизный workflow.
 - **uv не вшит** (uv.exe ≈ 33 МБ при бюджете установщика 20 МБ). Задача `provision_runtime` первым шагом скачивает колесо uv с PyPI (`files.pythonhosted.org`, официальная сборка astral-sh), сверяет sha256 колеса и затем самого `uv.exe`, кладёт его в `<data>\py\uv\<version>\uv.exe`; уже лежащий там файл используется только при совпадении суммы. Каждый шаг — строка вывода задачи; команда в `TaskState::command` — две строки (скачивание с URL и суммой, затем `uv sync`). Ошибки — `fetch.error.*`.
   Почему PyPI, а не zip из GitHub Releases astral-sh: сумма берётся из JSON PyPI и проверена при закреплении; адрес на `files.pythonhosted.org` неизменяем. `uv.exe` рядом с `strategy-desk.exe` (ручная офлайн-раскладка) имеет приоритет — тогда скачивания нет.
-- Сборка релиза — только на ПК владельца: `scripts/rust/build-installer.ps1 -Version 0.3.0` (шаблон vault — `node scripts/stage-vault.mjs` из его vault, в git не попадает). CI (`rust-release.yml`, только вручную) собирает с синтетическим шаблоном `-Template demo`, имя `…-setup-DEMO.exe` updater не выбирает никогда; результат — артефакт workflow, не GitHub Release.
+- Сборка релиза — только на ПК владельца: `scripts/rust/build-installer.ps1 -Version 0.3.0` (шаблон vault — шаг 3 того же скрипта из его vault, без Node; в git не попадает). CI (`rust-release.yml`, только вручную) собирает с синтетическим шаблоном `-Template demo`, имя `…-setup-DEMO.exe` updater не выбирает никогда; результат — артефакт workflow, не GitHub Release.
+
+## Журнал работы (desk-app::journal, 29.11)
+
+Один файл на запуск процесса — окно и каждый безоконный `run --window …`, от старта до выхода. Его читает тимлид,
+чтобы увидеть, как приложение ведёт себя у владельца на самом деле.
+
+```rust
+// desk_app::journal
+pub enum SessionKind { App, Run(WindowId) }
+pub enum JournalLevel { Normal, Detailed }          // Default = Detailed (0.3.x); from_detailed(bool)
+pub fn init(kind: SessionKind, data_dir: &Path, level: JournalLevel) -> JournalGuard;
+impl JournalGuard {
+    pub fn end(&mut self, reason: &str);            // session_end {reason, uptime_s} + fsync; второй вызов — ничего
+    pub fn file(&self) -> &Path;
+}                                                   // Drop без end = end("drop")
+pub fn end_process(reason: &str);                   // для выхода без раскрутки стека (process::exit после установщика)
+pub fn set_level(level: JournalLevel);              // на ходу; desk-app сам зовёт по settings.journal_detailed
+pub fn set_secrets(values: &[&str]);                // значения → «***» во всех строках, только добавляются
+pub fn current_file() -> Option<PathBuf>;           // после init; сам файл появляется через миг (поток записи)
+pub fn logs_dir(data: &Path) -> PathBuf;            // <data>/logs
+pub fn argv_for_log(args: &[String]) -> Vec<String>;
+pub fn parse_name(name: &str) -> Option<Parsed>;    // {prefix, started, pid}
+```
+
+- **UI пишет в журнал обычными макросами `tracing`** (`tracing::info!(…)`, `debug!`, `warn!`, `error!`); target —
+  путь модуля (`desk_ui::…`), отдельной `ui_event` нет. Поля — `key = value`, `%display`, `?debug` (`?vec` ляжет
+  списком). Текст сообщения — короткая фраза-ключ вида `"область: что случилось"`.
+- **Кто зовёт `init`:** окно — desk-ui (`main.rs`, путь `Cli::Window`: `SessionKind::App`, папка данных
+  `paths::data_dir(None)`, `JournalLevel::Detailed`; guard жить до конца `app::run`, затем `end("window closed")`
+  или своя причина). Безоконный run — desk-app (отдельный блок в `main.rs`, `Cli::Run`), причина `exit <code>`.
+  `init` зовётся один раз на процесс и как можно раньше: события до него в файл не попадают.
+- Стоимость `init` на старте — канал, поток, подписчик, хук паники: ~0,4 мс в debug-сборке (`journal: init`,
+  поле `init_us`). Папка, хранение, прошлый файл, версия ОС, `settings.json` и открытие файла — в потоке записи.
+- Файл: `<data>/logs/<app|run-eu|run-us|run-review>-YYYY-MM-DD_HH-MM-SS-<pid>.jsonl` (местное время старта).
+  Строка — один JSON-объект: `ts` (местное, `2026-11-29T09:30:00.123+02:00`), `lvl` (`ERROR|WARN|INFO|DEBUG`),
+  `target`, `msg`, затем поля события (совпавшее имя → `f_<имя>`, строка длиннее 4000 символов обрезается).
+  Сброс на диск после каждой пачки; `end` и паника — с `fsync`. Сверх 64 МБ в одном файле — только warn/error.
+- Хранение при старте: файлы журнала старше 30 дней удаляются, затем самые старые, пока все вместе > 150 МБ.
+  `run-<D>-<w>.log` и `run.lock` не трогаются и пишутся как прежде.
+- Первая строка `session_start`: `version`, `git_sha` (build.rs desk-app; `DESK_GIT_SHA` из окружения сильнее),
+  `kind`, `window`, `pid`, `exe`, `args` (через редактор), `data_dir`, `level`, `os`, `vault` и `settings` — как в
+  `settings.json` на диске (`null`, если файла ещё нет; секретов в настройках нет), `previous_session`
+  `{file, ended_cleanly, last_event_ts, last_msg, still_running}` — прошлый файл того же вида, `retention`.
+  Нет `session_end` у прошлого и его процесс не жив → вторая строка `previous_session_unclean` (warn).
+  `has_tv_session` — в событиях `secrets: store` (окно) и `run: secrets` (run).
+- Паника: строка `panic {panic_msg, location, thread, backtrace}` (error) и сброс до штатного хука; release
+  собран с `panic = "abort"`, поэтому `session_end` после паники нет — это и есть признак.
+- **Чего в файле не бывает:** значений секретов (sessionid регистрируется при чтении и записи в `secrets`, код
+  входа — при `TaskInput`; плюс `TV_SESSIONID=…`/`sessionid=…` в тексте и поля с именами `token`, `cookie`,
+  `password`, `*_token`, … — всё в `***`), значений окружения (только ключи), текста сообщений чата и ответов
+  (только длины, число и имена инструментов, длительности), содержимого двух файлов владельца сверх
+  `{date, region, side}` / id ответов и длины заметки.
+- Что пишет desk-app: каждая `Command` (`command {cmd, args, ms, outcome, error_key}`), каждая ошибка для UI
+  (`app: error shown to the owner`, error), загрузка дня (`day: loaded {date, ms, read_ms, files}`, битые файлы —
+  warn), пачки watcher (debug), записи в vault, чат (запуск с argv, сессия, `turn_start`/`turn_end` с токенами,
+  стоимостью, инструментами и мс, stderr — warn, стоп, ошибки драйвера, конец процесса), задачи (старт с
+  показанной командой, вывод — debug, при ошибке — последние 40 строк warn, итог и мс), смену лампочек,
+  запуск TradingView, Планировщик, рантайм, решения обновлений, сохранение настроек (`changed` — имена ключей),
+  все шаги run; раз в минуту — сводка публикаций снимка (debug).

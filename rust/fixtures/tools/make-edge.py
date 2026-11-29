@@ -6,8 +6,10 @@ Each case is a tiny vault that breaks one rule of the happy path (a truncated
 file, a file caught mid-write, unknown fields, wrong types, an old v1 scale…)
 plus `case.json`: which dates to load, how the Rust side is compared with the
 TS outcome, and why the case exists. The expected outcome is NOT written here:
-`dump-edge.ts` runs the old app's `loadDay()` over these vaults and stores what
-it returns (rule 4 of TEAM.md: the old app is the reference).
+`dump-edge.ts` ran the old app's `loadDay()` over these vaults and stored what
+it returned (rule 4 of TEAM.md: the old app is the reference). It was removed
+with the Electron code in 0.3.0; the expected files are frozen (see
+rust/fixtures/golden/README.md, «Frozen since 0.3.0»).
 
 Content is written byte-for-byte on purpose (BOMs, CRLF, half files), so the
 files are spelled out here rather than produced by json.dumps alone.

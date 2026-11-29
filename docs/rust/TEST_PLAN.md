@@ -4,6 +4,8 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 
 Что и как проверяем в Rust-версии, чтобы она вела себя для трейдера так же, как Electron 0.2.3, а там, где ТЗ меняет поведение, — так, как написано в ТЗ. Тесты пишутся по ТЗ и по поведению старого TS (TEAM.md, правила 3 и 4), а не по коду реализации.
 
+> С 0.3.0 Electron-кода в репозитории нет. Пути `src/…`, `scripts/preview/…`, `workflows/…` здесь — история: `git show v0.2.3:<путь>`. Генераторы эталонов (`rust/fixtures/tools/*.ts`, `capture-*.sh`) — в коммите `346b611`; эталоны заморожены (`rust/fixtures/golden/README.md`).
+
 ## Как читать
 
 **Уровни** (колонка «Ур.» в таблицах):
@@ -36,7 +38,7 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | чистые помощники `shared/macro.ts` | `rust/fixtures/golden/expected/helpers/*.json` | 9 файлов, ~1 040 случаев |
 | битые vault | `rust/fixtures/edge/<case>` | 10 случаев, 15 дней |
 
-Пересъёмка: `bash rust/fixtures/tools/capture-golden.sh` (подробно — `rust/fixtures/golden/README.md`). Два прогона дают побайтно одинаковые файлы.
+Эталоны заморожены с 0.3.0: генератор ушёл вместе с Electron-кодом. Как переснять в отдельной копии `346b611`, если очень нужно, — `rust/fixtures/golden/README.md`, «Frozen since 0.3.0». Два прогона давали побайтно одинаковые файлы.
 
 ---
 
@@ -221,7 +223,7 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 
 ### Этап 6 сводно: подключения, мастер, настройки, расписание (№16–20, №23)
 
-Контракт — `docs/rust/CONTRACTS.md` «… (этап 6)». Эталон чистой части снят **прогоном старого кода** в `rust/fixtures/golden/expected/stage6/` (`bash rust/fixtures/tools/capture-golden.sh`): `checks.json` — `buildChecks` на 42 машинах (всё зелёное и по одному сломанному факту, плюс «новый ПК»), `wizard.json` — страницы, пропуски, примечания, автозапуск задач (`src/renderer/setup.ts`), `settings_import.json` — старый `config.json` → настройки (`legacyConfigPatch` выполнен, `readConfig`/`toSettings` переписаны), `schedule.json` — **не** старое приложение (там были жёсткие 09:30 / 16:00 / 20:00), а ТЗ №21 + контракт. Тесты — `rust/crates/desk-core/tests/stage6.rs` (8 тестов, за `#![cfg(any())]`, пока нет API).
+Контракт — `docs/rust/CONTRACTS.md` «… (этап 6)». Эталон чистой части снят **прогоном старого кода** в `rust/fixtures/golden/expected/stage6/` (`capture-golden.sh` в `346b611`; заморожен): `checks.json` — `buildChecks` на 42 машинах (всё зелёное и по одному сломанному факту, плюс «новый ПК»), `wizard.json` — страницы, пропуски, примечания, автозапуск задач (`src/renderer/setup.ts`), `settings_import.json` — старый `config.json` → настройки (`legacyConfigPatch` выполнен, `readConfig`/`toSettings` переписаны), `schedule.json` — **не** старое приложение (там были жёсткие 09:30 / 16:00 / 20:00), а ТЗ №21 + контракт. Тесты — `rust/crates/desk-core/tests/stage6.rs` (8 тестов, за `#![cfg(any())]`, пока нет API).
 
 **Линия «что Desk делает сам».** Правило старого приложения (CLAUDE.md «Preflight and the setup wizard»): диагностика **никогда** не запускает сетевую или разрушающую команду сама. `copy` (установщик uv, `git clone`, `uv sync`) — только текст; `explain` — только пояснение; `launch-tv`, `set-port`, `pick-file`, `run-task` — по нажатию. Единственное исключение — страница мастера сама нажимает `AUTO_TASKS` один раз за сессию мастера: в старом `provision-runtime`, `install-chromium`, `session-check`; в Rust остаются `provision_runtime` и `session_check` (обе ходят в сеть: `uv sync` качает пакеты, проверка cookie — запрос к TradingView; это сознательное исключение старого приложения, причуда S4). `vault_create`, `claude_login`, `claude_install`, `scheduler_register`, `scheduler_unregister`, «Очистить рантайм» — только по кнопке.
 
@@ -403,6 +405,23 @@ uv 0.13.10 скачан, Python 3.13, `pandas 3.0.5 tvmcp ok`).
 | U | моменты напоминаний для дня: 2026-11-25 — 09:25 Европа, 15:55 США; 2026-10-26 — 09:25 и 14:55; суббота и воскресенье — нет | список | |
 | U | текст: «Европа открывается — как ты видишь день?»; если «Твой взгляд» уже дан — напоминания нет | строка, условие | |
 | W | уведомление Windows приходит, клик открывает окно на нужном окне дня | живой день | ПК |
+
+### №25. Журнал работы (новое, 29.11; CONTRACTS «Журнал работы»)
+
+| Ур. | Случай | Критерий | ПК |
+| --- | --- | --- | --- |
+| U | имя `<app\|run-eu\|run-us\|run-review>-YYYY-MM-DD_HH-MM-SS-<pid>.jsonl` туда и обратно; `run-<D>-<w>.log`, `run.lock`, чужие префиксы и битые даты журналом не считаются | `journal::files` | |
+| U | хранение: старше 30 дней — удалить, затем самые старые сверх 150 МБ; текущий файл и чужие логи не трогаются никогда | `journal::files` | |
+| U | прошлая сессия того же вида: `ended_cleanly`, `last_event_ts`, `last_msg` по хвосту файла (оборванная последняя строка не мешает); живой процесс = `still_running`, не авария | `journal::files` | |
+| U | редактор: известные значения (и их JSON-форма) → `***` в любом месте строки; `TV_SESSIONID=` / `sessionid=` в тексте; поля с «секретным» именем; `session_id`, `*_tokens`, `has_*`, `code` не трогаются | `journal::redact`, `journal::line` | |
+| U | строка — один JSON-объект, первыми `ts` (местное время со смещением), `lvl`, `target`, `msg`; поле с тем же именем → `f_<имя>`; длинное поле обрезано; `?vec` пишется списком | `journal::line` | |
+| U | уровень: Normal без debug, Detailed — debug только крейтов `desk_*`, переключается на ходу (`set_level`); `settings.journal_detailed` по умолчанию `true`, мусор → `true` | `journal::tests`, `desk-core settings` | |
+| U | сессия целиком в одном процессе: `session_start` … `session_end{reason, uptime_s}`, второй `end` ничего не пишет, следующая сессия видит прошлую чистой; без `session_end` → `previous_session_unclean` (warn) | `journal::tests` | |
+| I | окно (фон): `AppHandle` с глобальным журналом, `SetTvSession(фейк)`, `SaveSettings` (имена изменённых ключей), `OpenDay`, ход чата с fake-claude, который печатает cookie в stderr: в файле команды с исходом и длительностью, `chat: turn_start/turn_end` (токены, стоимость, инструменты), `claude: stderr` с `***`; ни cookie, ни текста сообщения | `desk-app/tests/journal_app.rs` | |
+| B | `strategy-desk run --window eu --date …` в `DESK_DATA_DIR` с `DESK_TEST_SECRETS=file`: один `run-eu-*.jsonl`, `session_start` первой, `session_end{reason:"exit 0"}` последней, все шаги run, фейкового sessionid нет; второй запуск видит первый чистым; `run-<D>-eu.log` по-прежнему пишется | `desk-ui/tests/journal_exe.rs` | |
+| B | неудачный run (нет vault): ошибка уровня ERROR с контекстом, `session_end{reason:"exit 1"}`; Claude-скрипт, печатающий cookie в stderr и в ответе (unix): в журнале только `***` | `desk-ui/tests/journal_exe.rs` | |
+| W | авария/убитый процесс/выключение питания на Windows: следующий запуск пишет `previous_session_unclean`; панику release-сборки (`panic = "abort"`) видно строкой `panic` с местом | живой ПК | ПК |
+| W | `DESK_STARTUP_TRACE=1`: init журнала < 5 мс на старте окна (UI) и `run` | `trace: journal` | ПК |
 
 ---
 
@@ -641,15 +660,15 @@ uv 0.13.10 скачан, Python 3.13, `pandas 3.0.5 tvmcp ok`).
 
 | Уровень | Случаев | Из них на ПК |
 | --- | --- | --- |
-| U — юнит | 46 | 0 |
+| U — юнит | 53 | 0 |
 | G — golden | 31 | 0 |
-| I — интеграция | 54 | 0 |
+| I — интеграция | 55 | 0 |
 | S — снимок UI | 26 | 0 |
-| B — уровень exe | 5 | 0 |
+| B — уровень exe | 7 | 0 |
 | E — e2e | 6 | 1 |
 | V — чистая ВМ Windows | 3 | 0 |
-| W — вручную на Windows | 18 | 18 |
-| **Всего** | **189** | **19** |
+| W — вручную на Windows | 20 | 20 |
+| **Всего** | **201** | **21** |
 
 Плюс 6 сценариев дня (раздел 2), 16 строк таблицы «Сначала человек» (раздел 4) и 36 причуд TS (раздел 7: Q1–Q25, чат C1–C6, мастер и настройки S1–S5), плюс чек-лист владельца для этапа 6 на Windows (10 пунктов).
 
