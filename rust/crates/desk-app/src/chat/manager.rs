@@ -14,7 +14,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::launch::{find_claude, session_config, ClaudeLaunch};
+use super::launch::{find_claude, session_config, ChatEnv, ClaudeLaunch};
 use super::model::{
     apply_event, auto_title, clean_title, keys, ChatCommand, ChatId, ChatKind, ChatMeta, ChatsView,
     Transcript,
@@ -147,6 +147,9 @@ pub struct Chats {
     gen: u64,
     seq: u64,
     launch: ClaudeLaunch,
+    /// Settings, runtime and secrets the vault contract is built from.
+    env: ChatEnv,
+    env_print: String,
     forward: Forward,
     /// The view changed since the last [`Chats::take_view`].
     dirty: bool,
@@ -190,8 +193,29 @@ impl Chats {
             gen: 0,
             seq: 0,
             launch,
+            env: ChatEnv::bare(),
+            env_print: String::new(),
             forward,
             dirty: true,
+        }
+    }
+
+    /// The app's settings, runtime and credential store. When what they
+    /// decide changed (a cookie stored or cleared, the CDP port, the runtime),
+    /// idle processes are ended: their next turn starts a new one with
+    /// `--resume` and the new environment. A running turn keeps its process.
+    pub fn set_env(&mut self, env: ChatEnv) {
+        let print = env.fingerprint();
+        self.env = env;
+        let old = std::mem::replace(&mut self.env_print, print);
+        if old != self.env_print {
+            let ended = self.end_idle();
+            if ended > 0 {
+                tracing::info!(
+                    ended,
+                    "chat: environment changed, idle claude processes ended"
+                );
+            }
         }
     }
 
@@ -223,6 +247,12 @@ impl Chats {
 
     /// The vault changed: idle sessions run in the old cwd, end them.
     pub fn vault_changed(&mut self) {
+        self.end_idle();
+    }
+
+    /// End every process whose chat is not mid-turn. Returns how many.
+    fn end_idle(&mut self) -> usize {
+        let before = self.sessions.len();
         let busy: Vec<ChatId> = self
             .metas
             .iter()
@@ -236,6 +266,7 @@ impl Chats {
             }
             keep
         });
+        before - self.sessions.len()
     }
 
     /// The view, if it changed since last time. Drops transcripts nobody
@@ -552,6 +583,8 @@ impl Chats {
             &claude,
             meta.session_id.as_deref(),
             &self.launch,
+            &self.env,
+            &format!("chat {id}"),
         );
         let argv = [cfg.program_args.clone(), cfg.args()].concat();
         let model = argv

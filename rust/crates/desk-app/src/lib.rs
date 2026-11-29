@@ -18,6 +18,7 @@ pub mod run;
 pub mod runtime;
 pub mod scheduler;
 pub mod secrets;
+pub mod session_env;
 pub mod settings_store;
 pub mod shots;
 pub mod status;

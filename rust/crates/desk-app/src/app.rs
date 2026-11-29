@@ -711,6 +711,9 @@ impl Actor {
         if let Err(e) = chats.load_list().await {
             self.error(e);
         }
+        if let Some(o) = self.ops.as_ref() {
+            chats.set_env(o.chat_env());
+        }
         self.chats = Some(chats);
     }
 
@@ -1016,7 +1019,11 @@ impl Actor {
         }
     }
 
-    fn publish_settings(&self) {
+    fn publish_settings(&mut self) {
+        // Chats build their environment from the same settings and store.
+        if let (Some(o), Some(c)) = (self.ops.as_ref(), self.chats.as_mut()) {
+            c.set_env(o.chat_env());
+        }
         if let Some(o) = self.ops.as_ref() {
             let (s, has) = (Arc::new(o.settings.clone()), o.has_tv_session());
             let first_run = should_open_wizard(&s);

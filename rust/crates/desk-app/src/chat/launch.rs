@@ -4,12 +4,18 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
+
+use desk_core::settings::Settings;
 
 use super::model::ChatKind;
 use crate::claude::process::CLAUDE_BIN_ENV;
 use crate::claude::ClaudeConfig;
-use crate::macro_env::{macro_env_vars, MacroEnvInput, Platform};
+use crate::macro_env::Platform;
+use crate::runtime::RuntimePaths;
+use crate::secrets::{MemoryStore, SecretStore};
+use crate::session_env::{self, SessionEnvInput};
 
 /// Appendix to Claude Code's preset prompt for the day's review chat.
 pub const MACRO_PROMPT: &str = include_str!("../../../../../prompt/macro-review.md");
@@ -37,6 +43,57 @@ impl std::fmt::Debug for ClaudeLaunch {
             .field("program_args", &self.program_args)
             .field("env_keys", &self.env.keys().collect::<Vec<_>>())
             .field("stop_grace", &self.stop_grace)
+            .finish()
+    }
+}
+
+/// What a chat's environment is built from: the app's settings and runtime
+/// (kept current by the app, see `Chats::set_env`) and the credential store,
+/// read at every spawn so a cookie stored a minute ago is in the next process.
+#[derive(Clone)]
+pub struct ChatEnv {
+    pub settings: Settings,
+    pub runtime: RuntimePaths,
+    pub secrets: Arc<dyn SecretStore>,
+}
+
+impl ChatEnv {
+    /// Before the app handed its own over (or without a data dir): defaults,
+    /// an empty store, no runtime. The chat still gets the vault contract.
+    pub fn bare() -> Self {
+        Self {
+            settings: Settings::default(),
+            runtime: crate::runtime::resolve(Path::new(""), None, ""),
+            secrets: Arc::new(MemoryStore::default()),
+        }
+    }
+
+    /// What decides the environment, short of the cookie's value: when it
+    /// moves, idle chat processes are ended so the next turn gets the new one.
+    pub fn fingerprint(&self) -> String {
+        let cookie = crate::secrets::tv_session(self.secrets.as_ref()).map(|c| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            c.hash(&mut h);
+            h.finish()
+        });
+        format!(
+            "{}|{}|{}|{:?}|{:?}",
+            self.settings.cdp_port,
+            self.settings.tvmcp_path,
+            self.settings.claude_bin,
+            self.runtime,
+            cookie
+        )
+    }
+}
+
+impl std::fmt::Debug for ChatEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatEnv")
+            .field("cdp_port", &self.settings.cdp_port)
+            .field("runtime", &self.runtime)
+            .field("secrets", &self.secrets)
             .finish()
     }
 }
@@ -82,24 +139,30 @@ pub fn find_claude(launch: &ClaudeLaunch) -> Option<PathBuf> {
 }
 
 /// The session of one chat: the macro profile with the kind's appendix,
-/// cwd = vault, the vault contract in the env, `--resume` when known.
+/// cwd = vault, the vault contract in the env (`session_env::build`, the
+/// same builder the headless run uses), `--resume` when known.
 pub fn session_config(
     kind: ChatKind,
     vault: &Path,
     claude: &Path,
     resume: Option<&str>,
     launch: &ClaudeLaunch,
+    chat_env: &ChatEnv,
+    who: &str,
 ) -> ClaudeConfig {
-    let mut env = macro_env_vars(&MacroEnvInput {
-        vault: vault.to_string_lossy().into_owned(),
-        // TODO(stage 6): the provisioned venv's python and the stored
-        // sessionid come from the store; until then the tools use PATH.
-        python: String::new(),
-        claude: claude.to_string_lossy().into_owned(),
-        session_id: None,
-        cdp_port: 0,
-        platform: Platform::host(),
-    });
+    let mut env = session_env::build(
+        &SessionEnvInput {
+            vault,
+            claude,
+            settings: &chat_env.settings,
+            runtime: &chat_env.runtime,
+            secrets: chat_env.secrets.as_ref(),
+            platform: Platform::host(),
+            base_path: session_env::process_path(),
+        },
+        who,
+    )
+    .env;
     env.extend(launch.env.clone());
     let mut cfg = ClaudeConfig::macro_chat(claude, vault, prompt_for(kind), env);
     cfg.program_args = launch.program_args.clone();
@@ -163,12 +226,31 @@ mod tests {
     fn session_config_is_the_macro_profile() {
         let mut launch = ClaudeLaunch::default();
         launch.env.insert("FAKE".into(), "1".into());
+        let store = MemoryStore::default();
+        crate::secrets::set_tv_session(&store, "launchc00kie00000000000000000000").unwrap();
+        let chat_env = ChatEnv {
+            secrets: Arc::new(store),
+            ..ChatEnv::bare()
+        };
         let cfg = session_config(
             ChatKind::Ask,
             Path::new("/v"),
             Path::new("/bin/claude"),
             Some("sess-9"),
             &launch,
+            &chat_env,
+            "test",
+        );
+        assert_eq!(
+            cfg.env.get("TV_SESSIONID").map(String::as_str),
+            Some("launchc00kie00000000000000000000")
+        );
+        for k in ["TV_CDP_URL", "PYTHONIOENCODING", "DISABLE_AUTOUPDATER"] {
+            assert!(cfg.env.contains_key(k), "{k}");
+        }
+        assert!(
+            !cfg.args().iter().any(|a| a.contains("launchc00kie")),
+            "never on argv"
         );
         assert_eq!(cfg.cwd, PathBuf::from("/v"));
         assert_eq!(cfg.resume.as_deref(), Some("sess-9"));
