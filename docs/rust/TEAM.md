@@ -12,7 +12,7 @@
 | desk-ui | `rust/crates/desk-ui/**` | 1 (окно, тема), 3 (экран), 5 (чат), 6 (мастер) |
 | QA · функционал | `rust/crates/*/tests/**`, `rust/fixtures/**`, `docs/rust/TEST_PLAN.md` | все: юнит-покрытие сверх авторского, golden, e2e, снимки UI |
 | QA · перформанс | `rust/crates/desk-bench/**`, `scripts/rust/**`, `docs/rust/PERF.md` | все: бенчи, стресс, отчёт по метрикам |
-| Релиз и CI | `rust/crates/desk-ui/build.rs`, `rust/dist/**`, `.github/workflows/rust-release.yml` | 7–8 (подключается на этапе 7) |
+| Релиз и CI | `rust/crates/desk-ui/build.rs`, `rust/packaging/**`, `.github/workflows/rust-release.yml` | 7–8 (подключается на этапе 7) |
 
 Ревью вторым мнением — Codex у владельца на его ПК, по PR в ветку `rust`.
 
@@ -31,6 +31,17 @@
 - CI на windows-latest с clippy 1.100, облако — со старым: `chunks_exact(N)` / `chunks_exact_mut(N)` с константой там запрещены → `as_chunks::<N>().0`.
 - Всё, что используют только тесты под `#[cfg(target_os = "linux")]`, импортировать под тем же cfg, иначе Windows падает с E0432.
 - Это касается и вспомогательных функций: хелпер, который вызывают только Linux-снимки, тоже под `#[cfg(target_os = "linux")]`, иначе на Windows `dead_code` под `-D warnings`.
+
+## Грабли установщика (этап 7)
+
+- `makensis -WX` падает на имени выхода `setup.exe` (warning 9000: Windows подкладывает такому файлу compatibility shims). `strategy-desk-<v>-x64-setup.exe` — можно. makensis есть и на Linux (`apt install nsis`): скрипт компилируется там с той же `-WX`, запустить — только на Windows.
+- `$` внутри строки NSIS — переменная: PowerShell-команда в `nsExec` пишется с `$$_`, `$$false`, иначе warning 6000 → ошибка под `-WX`.
+- `/D=<папка>` — последним аргументом и без кавычек, даже с пробелами. `Start-Process -ArgumentList` склеивает элементы пробелом без кавычек — ровно то, что нужно.
+- Деинсталлятор NSIS копирует себя в `%TEMP%` и сразу возвращает код: «папка удалена» проверяется ожиданием, не по выходу процесса (`smoke-installer.ps1: Wait-Gone`).
+- `include_dir` следит за файлами шаблона, но не за списком файлов в папке: добавленный или удалённый файл не пересобирает desk-app. `build-installer.ps1` трогает `vault_template.rs` перед сборкой.
+- `sha2` 0.11 не реализует `io::Write` для `Sha256` в нашей сборке фич: хэш считать циклом чтения, не `io::copy`.
+- Корневой `.gitignore` прячет любой `dist/` (вывод Electron): `rust/dist/` молча не попадает в git, поэтому файлы упаковки лежат в `rust/packaging/`.
+- Скрипты в `scripts/rust/*.ps1` — только ASCII: Windows PowerShell 5.1 читает файл без BOM в кодовой странице системы.
 
 ## Готово — это
 

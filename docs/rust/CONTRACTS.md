@@ -149,3 +149,69 @@ desk-app (I/O):
 - `run`: безоконный режим `strategy-desk run --window eu|us|review [--date D]`: настройки + sessionid из keyring + `macro_env`, `due_window`, затем `claude -p` с `run_command`, лог в `%APPDATA%\strategy-desk-rs\logs\run-<D>-<w>.log`, код выхода 0/1.
 
 desk-ui: лампочки в боковой панели с «Запустить TradingView», страница «Настройки» (vault с выбором папки, тема, масштаб, sessionid — поле + «Проверить», macroMcp, расписание, «Очистить рантайм»), мастер первого запуска (6 страниц, у каждой ошибки одна кнопка «Исправить»), «Диагностика» — тот же список проверок, вывод задач.
+
+## Установщик и обновления (этап 7)
+
+Из ТЗ: пункт 22 и этап 7. Порт `src/main/updater.ts` и `build/installer.nsh` без electron-updater и electron-builder.
+
+### desk-app ↔ desk-ui: обновления
+
+```rust
+// Command (добавлено)
+CheckUpdate,      // «Проверить обновления»; раз в сутки то же самое делает сам desk-app, если settings.update_check
+DownloadUpdate,   // из Available (или Failed после неудачной загрузки найденной версии)
+InstallUpdate,    // из Ready или Blocked; при занятости → Blocked, иначе запуск установщика и ВЫХОД из процесса
+
+// Snapshot (добавлено)
+pub update: Arc<UpdateView>,
+
+pub struct UpdateView { pub state: UpdateState, pub current: String, pub checked_at: i64 }   // checked_at: мс, 0 = ни разу
+pub enum UpdateState {
+    Idle,                                              // после старта, пока ни одной проверки
+    Checking,
+    UpToDate,
+    Available { version: String, notes: String },      // notes = текст релиза (Markdown), ≤ 4000 символов
+    Downloading { version: String, done: u64, total: u64 },   // total 0 = размер неизвестен
+    Ready { version: String },                         // скачан И проверен sha256
+    Blocked { version: String, reason: UpdateBlock },  // нажали «Установить», а что-то идёт; повторное нажатие спрашивает снова
+    Failed { error_key: String, detail: String },
+}
+pub enum UpdateBlock { ChatRunning, TaskRunning, ReviewRunning }   // в этом порядке проверки
+```
+
+- Типы — `desk_app::{UpdateView, UpdateState, UpdateBlock}` (модуль `desk_app::update`). Нажатие не в своём состоянии ничего не делает (UI может не прятать кнопки, но лучше прятать).
+- **`InstallUpdate` завершает процесс сам** (`std::process::exit(0)` после запуска установщика `/S /RELAUNCH`); UI ничего для этого не делает. Установщик ждёт, пока exe освободится, ставит и запускает Desk снова.
+- `ReviewRunning` = живой `<data>\logs\run.lock` (запланированный `strategy-desk run`, который Desk не запускал). `ChatRunning` = любой чат `busy`, `TaskRunning` = любая задача.
+- Автоматическая проверка: только в установленной сборке (рядом с exe лежит `uninstall.exe`), не раньше минуты после старта, раз в 24 ч от последней проверки любого рода (`<data>\update.json`, переживает перезапуск; неудачная проверка тоже считается — без шквала повторов), не во время `Checking/Downloading/Ready/Blocked`. Скачивание и установка — только по нажатию.
+- В dev-сборке (`cargo run`) проверка и загрузка по кнопке работают, «Установить» отвечает `Failed{update.error.not_installed}`.
+- i18n-ключи: `update.error.{bad_answer, no_checksum, not_installed, launch, nothing_to_install}`, `fetch.error.{network, status, io, hash, archive, too_large}`; `detail` — сырой текст (код HTTP, ошибка ОС), не фраза.
+
+### Настройки (desk-core::settings, добавлено)
+
+- `update_check: bool` — по умолчанию `true`; при импорте из Electron — `autoCheckUpdates` (выключает только явный `false`); мусор в файле читается как `true`.
+- `tray_reminder: bool` — по умолчанию `false` (и при импорте). Только поле и хранение; трей делает UI.
+
+### Релиз на GitHub (Miha21222/strategy-desk, публичный, без токена)
+
+- Desk читает `GET /repos/Miha21222/strategy-desk/releases?per_page=20` и берёт новейший релиз, который не draft и не prerelease, с тегом-версией (`v0.3.1`) **больше текущей** и с ДВУМЯ ассетами по https:
+  `strategy-desk-<version>-x64-setup.exe` и `strategy-desk-<version>-x64-setup.exe.sha256`.
+  Релизы Electron (`Strategy-Desk-<v>-x64.exe`, `latest.yml`) по имени не подходят никогда; понижения версии нет.
+- `.sha256` — одна строка `<64 hex>  <имя установщика>` (формат sha256sum, как у релизов Electron); BOM/CRLF допустимы, чужое имя = нет суммы.
+- Скачивание: `<data>\updates\<имя>.part` → sha256 → переименование; старые файлы в `updates\` удаляются. Файл под настоящим именем всегда проверен.
+- Текущая версия: `DESK_VERSION` при сборке (ставит `build-installer.ps1`), иначе версия workspace (`0.3.0-dev`). `DESK_UPDATE_PRETEND=<версия>` в окружении делает её старше — так владелец проверяет весь путь на настоящем релизе.
+- HTTP: `ureq` 3; на Windows TLS самой системы (schannel через native-tls) и её хранилище корней — антивирус с проверкой HTTPS кладёт свой корень туда; rustls + ring стоили бы +2,0 МБ exe. На Linux (dev, тесты) — rustls + platform-verifier. `HTTPS_PROXY` из окружения. Клиент создаётся при первом запросе, не на старте.
+
+### Установщик (`rust/packaging/installer.nsi`)
+
+- Per-user, без UAC: `%LOCALAPPDATA%\Programs\<SD_DIRNAME>`, ярлык в меню «Пуск», запись в HKCU `…\Uninstall\StrategyDeskRs`.
+  Раскладка: `strategy-desk.exe`, `tvmcp\` (pyproject + uv.lock + исходники), `uninstall.exe`. uv в поставке нет.
+- **`SD_DIRNAME` = «Strategy Desk RS» на время этапа 7**: Electron стоит в `%LOCALAPPDATA%\Programs\Strategy Desk` со своим `resources\tvmcp`; общая папка значила бы, что любой из двух деинсталляторов ломает второе приложение. Этап 8 меняет один параметр (`-DirName` в `build-installer.ps1`).
+- Ключи: `/S` (тихо), `/D=<папка>` (последним, без кавычек), `/RELAUNCH` (запустить Desk после установки — так зовёт updater). Установка поверх запущенного Desk ждёт до 60 с, пока exe освободится; потом спрашивает (тихо: код 2, ничего не заменено).
+- Деинсталлятор: спрашивает про `%APPDATA%\strategy-desk-rs\py` (тихо = оставить, `/REMOVERUNTIME` = удалить), удаляет задачи Планировщика `Strategy Desk *`, которые запускают ИМЕННО этот exe; настройки, чаты, логи и vault не трогает.
+
+### Пины и uv (`rust/packaging/pins.toml` — одно место)
+
+- `tvmcp_repo` + `tvmcp_commit` (сейчас `a1c1bc1`, 2026-09-22), `uv_version` (0.13.10), `uv_url`, `uv_sha256`, `uv_member`, `uv_exe_sha256`. Читают: `desk_app::pins` (`include_str!`), `build-installer.ps1`, релизный workflow.
+- **uv не вшит** (uv.exe ≈ 33 МБ при бюджете установщика 20 МБ). Задача `provision_runtime` первым шагом скачивает колесо uv с PyPI (`files.pythonhosted.org`, официальная сборка astral-sh), сверяет sha256 колеса и затем самого `uv.exe`, кладёт его в `<data>\py\uv\<version>\uv.exe`; уже лежащий там файл используется только при совпадении суммы. Каждый шаг — строка вывода задачи; команда в `TaskState::command` — две строки (скачивание с URL и суммой, затем `uv sync`). Ошибки — `fetch.error.*`.
+  Почему PyPI, а не zip из GitHub Releases astral-sh: сумма берётся из JSON PyPI и проверена при закреплении; адрес на `files.pythonhosted.org` неизменяем. `uv.exe` рядом с `strategy-desk.exe` (ручная офлайн-раскладка) имеет приоритет — тогда скачивания нет.
+- Сборка релиза — только на ПК владельца: `scripts/rust/build-installer.ps1 -Version 0.3.0` (шаблон vault — `node scripts/stage-vault.mjs` из его vault, в git не попадает). CI (`rust-release.yml`, только вручную) собирает с синтетическим шаблоном `-Template demo`, имя `…-setup-DEMO.exe` updater не выбирает никогда; результат — артефакт workflow, не GitHub Release.
