@@ -30,7 +30,7 @@
 
 - CI на windows-latest с clippy 1.100, облако — со старым: `chunks_exact(N)` / `chunks_exact_mut(N)` с константой там запрещены → `as_chunks::<N>().0`.
 - Всё, что используют только тесты под `#[cfg(target_os = "linux")]`, импортировать под тем же cfg, иначе Windows падает с E0432.
-- Это касается и вспомогательных функций: хелпер, который вызывают только Linux-снимки, тоже под `#[cfg(target_os = "linux")]`, иначе на Windows `dead_code` под `-D warnings`.
+- Это касается и вспомогательных функций. Для модулей `snapshots*` в desk-ui это закрыто раз и навсегда: в `lib.rs` у них `cfg_attr(not(linux), allow(dead_code, unused_imports))`. В новом модуле снимков повтори этот атрибут.
 
 ## Грабли установщика (этап 7)
 
