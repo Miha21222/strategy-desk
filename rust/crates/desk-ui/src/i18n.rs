@@ -3,14 +3,14 @@
 //! `t("macro.gauge")` returns the string; an unknown key returns the key
 //! itself (same rule as the TS `t()`), so a typo shows up on screen instead of
 //! crashing. The `app`, `tabs`, `macro`, `sidebar`, `home`, `chat`, `composer`
-//! `notice` and `md` sections are generated
-//! from `ru.ts` into [`crate::i18n_ru`] (`tools/gen-i18n.mjs`); keys new to the
-//! Rust desk live here under `desk.*` and `error.*` (desk-app's error keys).
+//! `notice` and `md` sections were generated from the TS desk's `ru.ts` into
+//! [`crate::i18n_ru`]; since 0.3.0 (no TS desk any more) that file is the
+//! source and is edited by hand. Keys new to the Rust desk live here under
+//! `desk.*` and `error.*` (desk-app's error keys).
 //!
 //! [`THESIS`] overrides some `ru.ts` strings with the owner's thesis style
 //! (25.11: «тезисность, как в скилле, но без жертв для смысла»): one idea per
-//! piece, pieces joined with « · », every fact kept. The TS app keeps its own
-//! wording until it is retired.
+//! piece, pieces joined with « · », every fact kept.
 
 use std::fmt::Display;
 

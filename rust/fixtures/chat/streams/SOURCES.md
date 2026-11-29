@@ -9,4 +9,4 @@
 | `empty.jsonl` | nothing: a process that dies before its first line |
 
 The `cwd` field of fake-claude's init line is replaced by `C:\Users\T\Documents\Strategy Desk`.
-Regenerate with `bash rust/fixtures/tools/capture-chat.sh`.
+Made by `rust/fixtures/tools/capture-chat.sh`, removed with the Electron code in 0.3.0 (frozen; see `rust/fixtures/golden/README.md`, «Frozen since 0.3.0»). The `fake_*.jsonl` lines above can still be regenerated with `fake-claude` alone.

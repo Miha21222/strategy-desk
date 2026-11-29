@@ -1,9 +1,10 @@
 # Reference screenshots of the old macro-review screen
 
 The Electron 0.2.3 renderer, run in a browser over `rust/fixtures/golden/vault` by
-`scripts/preview/` (unchanged), for TZ stage 3: «снимки egui рядом с снимками нынешнего
-preview.sh по тем же шагам steps.json». Regenerate with
-`bash rust/fixtures/tools/capture-reference-ui.sh`.
+`scripts/preview/` (unchanged; now `git show v0.2.3:scripts/preview/…`), for TZ stage 3: «снимки egui рядом с снимками нынешнего
+preview.sh по тем же шагам steps.json». Made by `rust/fixtures/tools/capture-reference-ui.sh`;
+frozen since 0.3.0, when the Electron renderer and that script were removed (to re-run it, see
+`rust/fixtures/golden/README.md`, «Frozen since 0.3.0»).
 
 - **Clock:** `NOW=2026-10-26T07:40:00Z` = Monday 26 October 2026, **09:40 Kyiv** (the demo vault's
   «today»; the same Kyiv wall clock the preview steps were written for). It is a DST-mismatch
@@ -63,6 +64,6 @@ must differ exactly here and nowhere else:
 
 The old strings with fixed times need parameters in Rust (`{at}`, `{open}–{until}`); the
 wording around them stays. To see the three rows match too, capture both sides in a scratch
-copy with an ordinary «today»: `GOLDEN_TODAY=2026-11-25 bash rust/fixtures/tools/capture-golden.sh`
+copy with an ordinary «today» (in a worktree of `346b611`, see above): `GOLDEN_TODAY=2026-11-25 bash rust/fixtures/tools/capture-golden.sh`
 then `NOW=2026-11-25T07:40:00Z bash rust/fixtures/tools/capture-reference-ui.sh` (do not commit
 that run: the committed golden is pinned to 2026-10-26).

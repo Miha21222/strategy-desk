@@ -1,17 +1,30 @@
 # Golden fixtures: the old app's answers
 
-TEAM.md rule 4: while Electron 0.2.3 lives, the right answer for reading the vault is what its
-`loadDay()` returns. These files are that answer, captured by running the TS code, not written by
-hand. A Rust result that differs is a Rust bug unless `docs/rust/TZ.md` changes the behaviour on
-purpose (the one such place is marked in `expected/helpers/windows.json`).
+TEAM.md rule 4: the right answer for reading the vault is what Electron 0.2.3's `loadDay()`
+returns. These files are that answer, captured by running the TS code, not written by hand. A Rust
+result that differs is a Rust bug unless `docs/rust/TZ.md` changes the behaviour on purpose (the one
+such place is marked in `expected/helpers/windows.json`).
 
-Regenerate everything (needs `python3` + Pillow, `node`, and `ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts`):
+**Frozen since 0.3.0.** Stage 8 removed the Electron code (`src/`, `scripts/preview/`) and with it
+the TS generators that captured these files (`tools/capture-golden.sh`, `capture-helpers.ts`,
+`capture-stage6.ts`, `dump-edge.ts`, `canon*.ts`, `capture-chat.sh` + `chat/`,
+`capture-reference-ui.sh`, `ui-text.mjs`). Nothing here changes by a re-run any more: a change to an
+expected file is a hand edit with its reason in the commit message (and in `docs/rust/TEST_PLAN.md`
+when it changes behaviour). The «Made by» column below names the generators as they were. To run the
+old capture once more, use the last commit that has both sides, in a separate worktree, and copy the
+result back:
 
 ```
+git worktree add ../golden-capture 346b611      # the rust branch before stage 8
+cd ../golden-capture                             # needs python3 + Pillow, node, and
+ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --ignore-scripts
 bash rust/fixtures/tools/capture-golden.sh
 ```
 
-The capture is reproducible: two runs give byte-identical files. Nothing in it is personal: the
+Still here and runnable: `tools/make-vault.py` (the demo vault, through `scripts/make-demo-vault.py`)
+and `tools/make-edge.py` (the inputs of the edge vaults).
+
+The capture was reproducible: two runs gave byte-identical files. Nothing in it is personal: the
 demo vault is synthetic by design (`[демо]` in every text), and the script greps the result for
 names and machine paths before it finishes.
 

@@ -211,7 +211,10 @@ impl Report {
     }
 
     pub fn finish(self, what: &str) {
-        assert!(self.cases > 0, "{what}: no cases ran — are the fixtures there? (bash rust/fixtures/tools/capture-golden.sh)");
+        assert!(
+            self.cases > 0,
+            "{what}: no cases ran — are the fixtures there? (rust/fixtures/golden/README.md)"
+        );
         if !self.failed.is_empty() {
             let shown: Vec<&str> = self.failed.iter().take(40).map(String::as_str).collect();
             panic!(

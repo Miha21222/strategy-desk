@@ -4,6 +4,8 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 
 Что и как проверяем в Rust-версии, чтобы она вела себя для трейдера так же, как Electron 0.2.3, а там, где ТЗ меняет поведение, — так, как написано в ТЗ. Тесты пишутся по ТЗ и по поведению старого TS (TEAM.md, правила 3 и 4), а не по коду реализации.
 
+> С 0.3.0 Electron-кода в репозитории нет. Пути `src/…`, `scripts/preview/…`, `workflows/…` здесь — история: `git show v0.2.3:<путь>`. Генераторы эталонов (`rust/fixtures/tools/*.ts`, `capture-*.sh`) — в коммите `346b611`; эталоны заморожены (`rust/fixtures/golden/README.md`).
+
 ## Как читать
 
 **Уровни** (колонка «Ур.» в таблицах):
@@ -36,7 +38,7 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | чистые помощники `shared/macro.ts` | `rust/fixtures/golden/expected/helpers/*.json` | 9 файлов, ~1 040 случаев |
 | битые vault | `rust/fixtures/edge/<case>` | 10 случаев, 15 дней |
 
-Пересъёмка: `bash rust/fixtures/tools/capture-golden.sh` (подробно — `rust/fixtures/golden/README.md`). Два прогона дают побайтно одинаковые файлы.
+Эталоны заморожены с 0.3.0: генератор ушёл вместе с Electron-кодом. Как переснять в отдельной копии `346b611`, если очень нужно, — `rust/fixtures/golden/README.md`, «Frozen since 0.3.0». Два прогона давали побайтно одинаковые файлы.
 
 ---
 
@@ -221,7 +223,7 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 
 ### Этап 6 сводно: подключения, мастер, настройки, расписание (№16–20, №23)
 
-Контракт — `docs/rust/CONTRACTS.md` «… (этап 6)». Эталон чистой части снят **прогоном старого кода** в `rust/fixtures/golden/expected/stage6/` (`bash rust/fixtures/tools/capture-golden.sh`): `checks.json` — `buildChecks` на 42 машинах (всё зелёное и по одному сломанному факту, плюс «новый ПК»), `wizard.json` — страницы, пропуски, примечания, автозапуск задач (`src/renderer/setup.ts`), `settings_import.json` — старый `config.json` → настройки (`legacyConfigPatch` выполнен, `readConfig`/`toSettings` переписаны), `schedule.json` — **не** старое приложение (там были жёсткие 09:30 / 16:00 / 20:00), а ТЗ №21 + контракт. Тесты — `rust/crates/desk-core/tests/stage6.rs` (8 тестов, за `#![cfg(any())]`, пока нет API).
+Контракт — `docs/rust/CONTRACTS.md` «… (этап 6)». Эталон чистой части снят **прогоном старого кода** в `rust/fixtures/golden/expected/stage6/` (`capture-golden.sh` в `346b611`; заморожен): `checks.json` — `buildChecks` на 42 машинах (всё зелёное и по одному сломанному факту, плюс «новый ПК»), `wizard.json` — страницы, пропуски, примечания, автозапуск задач (`src/renderer/setup.ts`), `settings_import.json` — старый `config.json` → настройки (`legacyConfigPatch` выполнен, `readConfig`/`toSettings` переписаны), `schedule.json` — **не** старое приложение (там были жёсткие 09:30 / 16:00 / 20:00), а ТЗ №21 + контракт. Тесты — `rust/crates/desk-core/tests/stage6.rs` (8 тестов, за `#![cfg(any())]`, пока нет API).
 
 **Линия «что Desk делает сам».** Правило старого приложения (CLAUDE.md «Preflight and the setup wizard»): диагностика **никогда** не запускает сетевую или разрушающую команду сама. `copy` (установщик uv, `git clone`, `uv sync`) — только текст; `explain` — только пояснение; `launch-tv`, `set-port`, `pick-file`, `run-task` — по нажатию. Единственное исключение — страница мастера сама нажимает `AUTO_TASKS` один раз за сессию мастера: в старом `provision-runtime`, `install-chromium`, `session-check`; в Rust остаются `provision_runtime` и `session_check` (обе ходят в сеть: `uv sync` качает пакеты, проверка cookie — запрос к TradingView; это сознательное исключение старого приложения, причуда S4). `vault_create`, `claude_login`, `claude_install`, `scheduler_register`, `scheduler_unregister`, «Очистить рантайм» — только по кнопке.
 

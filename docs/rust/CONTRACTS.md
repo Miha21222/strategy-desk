@@ -2,6 +2,8 @@
 
 Меняет только тимлид. Агент, которому нужно другое, пишет это в отчёте.
 
+> С 0.3.0 Electron-кода в репозитории нет. Пути `src/…`, `scripts/preview/…`, `workflows/…` здесь — история: `git show v0.2.3:<путь>`. Генераторы эталонов (`rust/fixtures/tools/*.ts`, `capture-*.sh`) — в коммите `346b611`; эталоны заморожены (`rust/fixtures/golden/README.md`).
+
 ## desk-core (чисто, без I/O)
 
 Модули и что в них переезжает из TS:
@@ -160,7 +162,7 @@ desk-app (I/O):
 - `tv_launch`: запуск TradingView Desktop (MSIX) с `--remote-debugging-port`, никогда не убивает запущенный.
 - `tasks`: `TaskId` (claude_install, claude_login, provision_runtime, vault_create, session_check, scheduler_register, scheduler_unregister); UI называет id, не команду; вывод построчно в снимок; ввод в stdin только для claude_login.
 - `runtime`: среда Python для tvmcp и скриптов vault — `uv sync --frozen` в `%APPDATA%\strategy-desk-rs\py` (внешний режим: готовый checkout + uv в PATH — как `preferExternal`).
-- `vault_template`: создание vault из шаблона, только недостающие файлы, ничего не перезаписывать; шаблон вшивается `include_dir` из `resources/vault-template`, если он подготовлен (`scripts/stage-vault.mjs`), иначе пустой — это этап 7.
+- `vault_template`: создание vault из шаблона, только недостающие файлы, ничего не перезаписывать; шаблон вшивается `include_dir` из `resources/vault-template`, если он подготовлен (`scripts/rust/build-installer.ps1`, шаг 3), иначе пустой.
 - `scheduler`: задачи Планировщика Windows через `schtasks`/PowerShell на `strategy-desk.exe run --window <eu|us|review>` в минуты из `planned_runs`; cookie в реестре больше не пишется.
 - `run`: безоконный режим `strategy-desk run --window eu|us|review [--date D]`: настройки + sessionid из keyring + `macro_env`, `due_window`, затем `claude -p` с `run_command`, лог в `%APPDATA%\strategy-desk-rs\logs\run-<D>-<w>.log`, код выхода 0/1.
 
@@ -214,14 +216,14 @@ pub enum UpdateBlock { ChatRunning, TaskRunning, ReviewRunning }   // в это�
   Релизы Electron (`Strategy-Desk-<v>-x64.exe`, `latest.yml`) по имени не подходят никогда; понижения версии нет.
 - `.sha256` — одна строка `<64 hex>  <имя установщика>` (формат sha256sum, как у релизов Electron); BOM/CRLF допустимы, чужое имя = нет суммы.
 - Скачивание: `<data>\updates\<имя>.part` → sha256 → переименование; старые файлы в `updates\` удаляются. Файл под настоящим именем всегда проверен.
-- Текущая версия: `DESK_VERSION` при сборке (ставит `build-installer.ps1`), иначе версия workspace (`0.3.0-dev`). `DESK_UPDATE_PRETEND=<версия>` в окружении делает её старше — так владелец проверяет весь путь на настоящем релизе.
+- Текущая версия: `DESK_VERSION` при сборке (ставит `build-installer.ps1`), иначе версия workspace (`rust/Cargo.toml`, с 0.3.0 — `0.3.0`). `DESK_UPDATE_PRETEND=<версия>` в окружении делает её старше — так владелец проверяет весь путь на настоящем релизе.
 - HTTP: `ureq` 3; на Windows TLS самой системы (schannel через native-tls) и её хранилище корней — антивирус с проверкой HTTPS кладёт свой корень туда; rustls + ring стоили бы +2,0 МБ exe. На Linux (dev, тесты) — rustls + platform-verifier. `HTTPS_PROXY` из окружения. Клиент создаётся при первом запросе, не на старте.
 
 ### Установщик (`rust/packaging/installer.nsi`)
 
 - Per-user, без UAC: `%LOCALAPPDATA%\Programs\<SD_DIRNAME>`, ярлык в меню «Пуск», запись в HKCU `…\Uninstall\StrategyDeskRs`.
   Раскладка: `strategy-desk.exe`, `tvmcp\` (pyproject + uv.lock + исходники), `uninstall.exe`. uv в поставке нет.
-- **`SD_DIRNAME` = «Strategy Desk RS» на время этапа 7**: Electron стоит в `%LOCALAPPDATA%\Programs\Strategy Desk` со своим `resources\tvmcp`; общая папка значила бы, что любой из двух деинсталляторов ломает второе приложение. Этап 8 меняет один параметр (`-DirName` в `build-installer.ps1`).
+- **`SD_DIRNAME` = «Strategy Desk RS», и в 0.3.0 тоже**: Electron стоит в `%LOCALAPPDATA%\Programs\Strategy Desk` со своим `resources\tvmcp` и на время перехода остаётся установленным; общая папка значила бы, что любой из двух деинсталляторов ломает второе приложение. Обновление ставится в папку из `InstallDirRegKey`, поэтому переименование позже — это миграция, а не параметр `-DirName`.
 - Ключи: `/S` (тихо), `/D=<папка>` (последним, без кавычек), `/RELAUNCH` (запустить Desk после установки — так зовёт updater). Установка поверх запущенного Desk ждёт до 60 с, пока exe освободится; потом спрашивает (тихо: код 2, ничего не заменено).
 - Деинсталлятор: спрашивает про `%APPDATA%\strategy-desk-rs\py` (тихо = оставить, `/REMOVERUNTIME` = удалить), удаляет задачи Планировщика `Strategy Desk *`, которые запускают ИМЕННО этот exe; настройки, чаты, логи и vault не трогает.
 
@@ -230,7 +232,7 @@ pub enum UpdateBlock { ChatRunning, TaskRunning, ReviewRunning }   // в это�
 - `tvmcp_repo` + `tvmcp_commit` (сейчас `a1c1bc1`, 2026-09-22), `uv_version` (0.13.10), `uv_url`, `uv_sha256`, `uv_member`, `uv_exe_sha256`. Читают: `desk_app::pins` (`include_str!`), `build-installer.ps1`, релизный workflow.
 - **uv не вшит** (uv.exe ≈ 33 МБ при бюджете установщика 20 МБ). Задача `provision_runtime` первым шагом скачивает колесо uv с PyPI (`files.pythonhosted.org`, официальная сборка astral-sh), сверяет sha256 колеса и затем самого `uv.exe`, кладёт его в `<data>\py\uv\<version>\uv.exe`; уже лежащий там файл используется только при совпадении суммы. Каждый шаг — строка вывода задачи; команда в `TaskState::command` — две строки (скачивание с URL и суммой, затем `uv sync`). Ошибки — `fetch.error.*`.
   Почему PyPI, а не zip из GitHub Releases astral-sh: сумма берётся из JSON PyPI и проверена при закреплении; адрес на `files.pythonhosted.org` неизменяем. `uv.exe` рядом с `strategy-desk.exe` (ручная офлайн-раскладка) имеет приоритет — тогда скачивания нет.
-- Сборка релиза — только на ПК владельца: `scripts/rust/build-installer.ps1 -Version 0.3.0` (шаблон vault — `node scripts/stage-vault.mjs` из его vault, в git не попадает). CI (`rust-release.yml`, только вручную) собирает с синтетическим шаблоном `-Template demo`, имя `…-setup-DEMO.exe` updater не выбирает никогда; результат — артефакт workflow, не GitHub Release.
+- Сборка релиза — только на ПК владельца: `scripts/rust/build-installer.ps1 -Version 0.3.0` (шаблон vault — шаг 3 того же скрипта из его vault, без Node; в git не попадает). CI (`rust-release.yml`, только вручную) собирает с синтетическим шаблоном `-Template demo`, имя `…-setup-DEMO.exe` updater не выбирает никогда; результат — артефакт workflow, не GitHub Release.
 
 ## Журнал работы (desk-app::journal, 29.11)
 

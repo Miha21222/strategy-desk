@@ -24,10 +24,11 @@
 ;     remove), removes the app's own Task Scheduler jobs that point at THIS
 ;     exe, and never touches settings, chats, logs or the vault.
 ;
-; SD_DIRNAME is «Strategy Desk RS» while the Electron desk is still installed
-; in %LOCALAPPDATA%\Programs\Strategy Desk (stage 7: both run side by side;
-; sharing the folder would let either uninstaller delete the other app).
-; Stage 8 flips it to «Strategy Desk» in build-installer.ps1, one define.
+; SD_DIRNAME stays «Strategy Desk RS» in 0.3.0: the Electron desk (0.2.x) is
+; installed in %LOCALAPPDATA%\Programs\Strategy Desk and stays there during
+; the 0.3.0 switchover; sharing the folder would let either
+; uninstaller delete the other app. An update installs over the folder in
+; InstallDirRegKey, so renaming it later is a migration, not a define.
 ;
 ; Saved as UTF-8 with BOM, so makensis (Unicode) reads the Russian strings.
 
