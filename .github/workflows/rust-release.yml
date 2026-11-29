@@ -3,9 +3,14 @@
 # DEMO vault template (the real one lives in the owner's vault and is never in
 # git); its name ends in -DEMO.exe, which the in-app updater never picks.
 # Real releases are built on the owner's PC: scripts/rust/build-installer.ps1.
+# workflow_dispatch only works once this file is on main, so until the stage-8
+# switchover the smoke runs on a push to the throwaway branch rust-release-smoke
+# (`git push -f origin HEAD:rust-release-smoke`).
 name: Rust release
 
 on:
+  push:
+    branches: [rust-release-smoke]
   workflow_dispatch:
     inputs:
       version:
