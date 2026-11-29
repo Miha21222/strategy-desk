@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "desk-app"
-version = "0.3.0-dev"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "desk-bench"
-version = "0.3.0-dev"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "desk-core"
-version = "0.3.0-dev"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "desk-ui"
-version = "0.3.0-dev"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "chrono",

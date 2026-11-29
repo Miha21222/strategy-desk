@@ -214,14 +214,14 @@ pub enum UpdateBlock { ChatRunning, TaskRunning, ReviewRunning }   // в это�
   Релизы Electron (`Strategy-Desk-<v>-x64.exe`, `latest.yml`) по имени не подходят никогда; понижения версии нет.
 - `.sha256` — одна строка `<64 hex>  <имя установщика>` (формат sha256sum, как у релизов Electron); BOM/CRLF допустимы, чужое имя = нет суммы.
 - Скачивание: `<data>\updates\<имя>.part` → sha256 → переименование; старые файлы в `updates\` удаляются. Файл под настоящим именем всегда проверен.
-- Текущая версия: `DESK_VERSION` при сборке (ставит `build-installer.ps1`), иначе версия workspace (`0.3.0-dev`). `DESK_UPDATE_PRETEND=<версия>` в окружении делает её старше — так владелец проверяет весь путь на настоящем релизе.
+- Текущая версия: `DESK_VERSION` при сборке (ставит `build-installer.ps1`), иначе версия workspace (`rust/Cargo.toml`, с 0.3.0 — `0.3.0`). `DESK_UPDATE_PRETEND=<версия>` в окружении делает её старше — так владелец проверяет весь путь на настоящем релизе.
 - HTTP: `ureq` 3; на Windows TLS самой системы (schannel через native-tls) и её хранилище корней — антивирус с проверкой HTTPS кладёт свой корень туда; rustls + ring стоили бы +2,0 МБ exe. На Linux (dev, тесты) — rustls + platform-verifier. `HTTPS_PROXY` из окружения. Клиент создаётся при первом запросе, не на старте.
 
 ### Установщик (`rust/packaging/installer.nsi`)
 
 - Per-user, без UAC: `%LOCALAPPDATA%\Programs\<SD_DIRNAME>`, ярлык в меню «Пуск», запись в HKCU `…\Uninstall\StrategyDeskRs`.
   Раскладка: `strategy-desk.exe`, `tvmcp\` (pyproject + uv.lock + исходники), `uninstall.exe`. uv в поставке нет.
-- **`SD_DIRNAME` = «Strategy Desk RS» на время этапа 7**: Electron стоит в `%LOCALAPPDATA%\Programs\Strategy Desk` со своим `resources\tvmcp`; общая папка значила бы, что любой из двух деинсталляторов ломает второе приложение. Этап 8 меняет один параметр (`-DirName` в `build-installer.ps1`).
+- **`SD_DIRNAME` = «Strategy Desk RS», и в 0.3.0 тоже**: Electron стоит в `%LOCALAPPDATA%\Programs\Strategy Desk` со своим `resources\tvmcp` и на время перехода остаётся установленным; общая папка значила бы, что любой из двух деинсталляторов ломает второе приложение. Обновление ставится в папку из `InstallDirRegKey`, поэтому переименование позже — это миграция, а не параметр `-DirName`.
 - Ключи: `/S` (тихо), `/D=<папка>` (последним, без кавычек), `/RELAUNCH` (запустить Desk после установки — так зовёт updater). Установка поверх запущенного Desk ждёт до 60 с, пока exe освободится; потом спрашивает (тихо: код 2, ничего не заменено).
 - Деинсталлятор: спрашивает про `%APPDATA%\strategy-desk-rs\py` (тихо = оставить, `/REMOVERUNTIME` = удалить), удаляет задачи Планировщика `Strategy Desk *`, которые запускают ИМЕННО этот exe; настройки, чаты, логи и vault не трогает.
 

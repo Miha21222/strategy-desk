@@ -23,20 +23,25 @@
   Release builds happen on the owner's PC with -Template owner. Nothing here uploads anything.
 
 .EXAMPLE
-  ./scripts/rust/build-installer.ps1 -Version 0.3.0
+  ./scripts/rust/build-installer.ps1                         # the release: 0.3.0 from rust/Cargo.toml
   ./scripts/rust/build-installer.ps1 -Template demo          # what CI does
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('owner', 'demo')] [string] $Template = 'owner',
-    # Default: the workspace version of rust/Cargo.toml (e.g. 0.3.0-dev).
+    # Default: the workspace version of rust/Cargo.toml (0.3.0).
     [string] $Version = '',
     # stage-vault.mjs --src (else its own default / SD_VAULT_SRC).
     [string] $VaultSrc = '',
     # A tvmcp checkout to use instead of a fresh fetch; must be clean and at the pin.
     [string] $TvmcpSrc = '',
     [string] $Out = 'release/rust',
-    # Stage 8 passes 'Strategy Desk' once the Electron desk is gone.
+    # The install folder, Start-menu shortcut and "Apps" name. Stays
+    # 'Strategy Desk RS' in 0.3.0: the Electron desk (0.2.x) lives in
+    # %LOCALAPPDATA%\Programs\Strategy Desk and stays installed during the
+    # 0.3.0 switchover; a shared folder would let its
+    # uninstaller delete this app. Updates install over the folder recorded in
+    # HKCU (InstallDirRegKey), so a later rename needs a migration, not this flag.
     [string] $DirName = 'Strategy Desk RS',
     [switch] $AllowOversize
 )
