@@ -40,7 +40,7 @@ ureq = { version = "3", default-features = false, features = ["rustls", "platfor
 
 [features]
 # Compile the vault template in from resources/vault-template (staged by
-# scripts/stage-vault.mjs, stage 7). Off: the built-in template is empty.
+# scripts/rust/build-installer.ps1, step 3). Off: the built-in template is empty.
 vault-template = ["dep:include_dir"]
 
 [dev-dependencies]
