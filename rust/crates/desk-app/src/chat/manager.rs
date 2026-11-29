@@ -189,6 +189,11 @@ impl Chats {
         self.dirty
     }
 
+    /// A turn is running in some chat (the updater waits for it).
+    pub fn any_busy(&self) -> bool {
+        self.metas.iter().any(|m| m.busy)
+    }
+
     fn meta(&self, id: &str) -> Option<&ChatMeta> {
         self.metas.iter().find(|m| m.id == id)
     }
