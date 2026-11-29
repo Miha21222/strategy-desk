@@ -60,6 +60,8 @@ jobs:
         with:
           workspaces: rust
           key: e2e-release
+          # Iterating on a red run must not mean a cold release build each time.
+          cache-on-failure: true
 
       - name: Build (release exe, fake-claude, the test binaries)
         working-directory: rust
