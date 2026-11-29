@@ -89,6 +89,9 @@ pub struct DeskApp {
     late_start: Option<Option<PathBuf>>,
     frames: u64,
     day_seen: bool,
+    /// A never-finished setup opens the wizard by itself. Off for `--demo`
+    /// and the bench flags ([`wizard_on_first_run()`]).
+    wizard_on_first_run: bool,
     /// Commands sent without a handle (tests read them; a starting app
     /// gets them when its handle arrives).
     pub sent: Vec<Command>,
@@ -160,6 +163,7 @@ impl DeskApp {
             late_start: None,
             frames: 0,
             day_seen: false,
+            wizard_on_first_run: true,
             sent: Vec::new(),
         }
     }
@@ -286,8 +290,8 @@ impl DeskApp {
             ui.ctx().set_theme(self.theme);
             ui.ctx().set_zoom_factor(self.scale);
         }
-        // The first run opens the wizard, once.
-        if self.conn.first_run && !self.cui.wizard_shown {
+        // The first run opens the wizard, once (not over a demo or a bench).
+        if self.conn.first_run && self.wizard_on_first_run && !self.cui.wizard_shown {
             self.cui.wizard_shown = true;
             self.chat.page = Page::Wizard;
         }
@@ -524,6 +528,23 @@ fn open_in_system(path: &Path) {
     }
 }
 
+/// Whether a never-finished setup opens the wizard by itself. Not for
+/// `--demo` (the demo vault's day is the point, and the wizard is about the
+/// user's own setup) nor for the bench flags, which measure the DAY screen:
+/// on a fresh user (a clean CI VM, a new trader) the wizard covered the day
+/// and `--bench-data-ready` could only print `data_ready_ms: null`
+/// (rust-e2e-windows.yml, 29.11). «Настройки → Мастер настройки» still opens it.
+pub fn wizard_on_first_run(opts: &WindowOpts) -> bool {
+    !(opts.demo || opts.bench_first_frame || opts.bench_data_ready || opts.bench_switch.is_some())
+}
+
+impl DeskApp {
+    /// Turn the first-run wizard off for this window (see [`wizard_on_first_run()`]).
+    pub fn set_wizard_on_first_run(&mut self, on: bool) {
+        self.wizard_on_first_run = on;
+    }
+}
+
 /// Where the vault comes from, in order: `--vault`, `DESK_VAULT`, `--demo`.
 pub fn resolve_vault(opts: &WindowOpts) -> Option<PathBuf> {
     opts.vault
@@ -559,6 +580,7 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
     let clock = resolve_clock(&opts)?;
     let vault = resolve_vault(&opts);
     let benching = opts.bench_first_frame || opts.bench_data_ready;
+    let wizard_first = wizard_on_first_run(&opts);
     let perf = (benching || frame_stats || crate::perf::trace::enabled()).then(|| {
         Perf::new(
             started,
@@ -599,6 +621,7 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
             theme::apply(&cc.egui_ctx, ThemePreference::System);
             crate::perf::trace::mark("fonts_installed");
             let mut app = DeskApp::with_parts(clock, None, vault.clone());
+            app.wizard_on_first_run = wizard_first;
             // desk-app (tokio runtime, watcher, the first index read) never
             // starts on this thread by default: the creator returns at once.
             if o.app_late {
