@@ -106,15 +106,7 @@ impl RunLock {
                     return Some(Self { path });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = std::fs::read_to_string(&path)
-                        .ok()
-                        .and_then(|t| {
-                            t.split_whitespace()
-                                .nth(1)
-                                .and_then(|s| s.parse::<i64>().ok())
-                        })
-                        .is_none_or(|at| now.timestamp() - at > RUN_TIMEOUT.as_secs() as i64 + 600);
-                    if !stale {
+                    if lock_is_live(&path, now) {
                         return None;
                     }
                     let _ = std::fs::remove_file(&path);
@@ -124,6 +116,24 @@ impl RunLock {
         }
         None
     }
+}
+
+/// The lock is held by a run that may still be going (not a crashed one's).
+fn lock_is_live(path: &Path, now: DateTime<Utc>) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| {
+            t.split_whitespace()
+                .nth(1)
+                .and_then(|s| s.parse::<i64>().ok())
+        })
+        .is_some_and(|at| now.timestamp() - at <= RUN_TIMEOUT.as_secs() as i64 + 600)
+}
+
+/// A scheduled `strategy-desk run` is in progress (the updater must not
+/// replace the exe under it).
+pub fn review_running(data: &Path, now: DateTime<Utc>) -> bool {
+    lock_is_live(&paths::logs_dir(data).join("run.lock"), now)
 }
 
 impl Drop for RunLock {
