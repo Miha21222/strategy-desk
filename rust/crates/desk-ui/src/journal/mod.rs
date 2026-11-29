@@ -130,9 +130,15 @@ static END_REASON: AtomicU8 = AtomicU8::new(EndReason::WindowClosed as u8);
 
 /// The reason the end will carry. A shutdown is never overwritten.
 pub fn set_end_reason(r: EndReason) {
-    let _ = END_REASON.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |cur| {
-        next_reason(EndReason::from_u8(cur), r).map(|r| r as u8)
-    });
+    // An explicit CAS loop: `fetch_update` is deprecated (renamed `try_update`)
+    // on the newer toolchain Windows CI runs, and `try_update` is missing on ours.
+    let mut cur = END_REASON.load(Ordering::SeqCst);
+    while let Some(next) = next_reason(EndReason::from_u8(cur), r) {
+        match END_REASON.compare_exchange(cur, next as u8, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => break,
+            Err(seen) => cur = seen,
+        }
+    }
 }
 
 /// `r` replaces `cur`, except over a shutdown (`None` = keep).

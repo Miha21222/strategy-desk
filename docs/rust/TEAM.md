@@ -31,6 +31,7 @@
 - CI на windows-latest с clippy 1.100, облако — со старым: `chunks_exact(N)` / `chunks_exact_mut(N)` с константой там запрещены → `as_chunks::<N>().0`.
 - Всё, что используют только тесты под `#[cfg(target_os = "linux")]`, импортировать под тем же cfg, иначе Windows падает с E0432.
 - Это касается и вспомогательных функций. Для модулей `snapshots*` в desk-ui это закрыто раз и навсегда: в `lib.rs` у них `cfg_attr(not(linux), allow(dead_code, unused_imports))`. В новом модуле снимков повтори этот атрибут.
+- **Windows CI ставит более новый stable, чем облачная машина.** То, что там deprecated, у нас может ещё не иметь замены (так было с `Atomic*::fetch_update` → `try_update`). Пиши так, чтобы работало на обоих: явный цикл `compare_exchange` вместо `fetch_update`.
 
 ## Грабли установщика (этап 7)
 
