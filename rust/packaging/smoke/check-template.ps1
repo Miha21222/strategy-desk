@@ -63,7 +63,8 @@ function Vault([string] $name, [string[]] $extra) {
     return $dir
 }
 
-$psv = (& $Shell -NoProfile -Command '$PSVersionTable.PSVersion.ToString() + " " + $PSVersionTable.PSEdition')
+# No double quotes inside: Windows PowerShell 5.1 mangles them in a native argument.
+$psv = (& $Shell -NoProfile -Command '$PSVersionTable.PSVersion.ToString()')
 Say "child shell: $Shell = PowerShell $psv"
 
 # ---------------------------------------------------------------- 1. the happy path
