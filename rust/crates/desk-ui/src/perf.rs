@@ -127,6 +127,11 @@ pub mod trace {
 
     static TRACE: OnceLock<Option<Trace>> = OnceLock::new();
 
+    /// The clock of the journal's startup phases (always set, unlike TRACE).
+    static STARTED: OnceLock<Instant> = OnceLock::new();
+    /// Phases already journaled (each once).
+    static JOURNALED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+
     /// Frames so far and the font atlas size, for the idle marks (set by
     /// `Perf::on_frame`, read by the trace thread).
     pub(crate) static FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -145,6 +150,7 @@ pub mod trace {
 
     /// Call first thing in `main`, with the clock `main` started.
     pub fn init(started: Instant) {
+        let _ = STARTED.set(started);
         let on = std::env::var_os("DESK_STARTUP_TRACE").is_some_and(|v| v == "1");
         let _ = TRACE.set(on.then(|| Trace {
             started,
@@ -172,6 +178,7 @@ pub mod trace {
 
     /// [`mark`] with extra JSON fields (`, "k": v`).
     pub fn mark_with(phase: &'static str, extra: &str) {
+        journal(phase);
         let Some(Some(t)) = TRACE.get() else {
             return;
         };
@@ -184,6 +191,21 @@ pub mod trace {
         }
         let ms = t.started.elapsed().as_secs_f64() * 1000.0;
         eprintln!("{}", line(phase, ms, mem(), extra));
+    }
+
+    /// Every startup phase also goes into the work journal, once, with its
+    /// time since `main` (`desk_ui::startup`).
+    fn journal(phase: &'static str) {
+        let Some(started) = STARTED.get() else { return };
+        {
+            let mut seen = JOURNALED.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.contains(&phase) {
+                return;
+            }
+            seen.push(phase);
+        }
+        let ms = (started.elapsed().as_secs_f64() * 10_000.0).round() / 10.0;
+        tracing::info!(target: "desk_ui::startup", phase, ms, "startup: phase");
     }
 
     /// A repeated event (decode, upload, free): printed every time.

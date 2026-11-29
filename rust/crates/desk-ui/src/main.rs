@@ -53,6 +53,21 @@ fn wants_console() -> bool {
 fn main() -> ExitCode {
     // First thing: the clock `--bench-first-frame` measures from.
     let started = Instant::now();
+    // Reading the arguments prints nothing; the window's journal must open
+    // before anything else is said (CONTRACTS «Журнал работы»: events before
+    // `init` never reach the file). The headless run opens its own below.
+    let cli = cli::parse(std::env::args_os().skip(1));
+    let mut app_journal = if matches!(cli, Ok(Cli::Window(_))) {
+        desk_app::paths::data_dir(None).map(|d| {
+            desk_app::journal::init(
+                desk_app::journal::SessionKind::App,
+                &d,
+                desk_app::journal::JournalLevel::Detailed,
+            )
+        })
+    } else {
+        None
+    };
     // Before anything can print.
     if wants_console() {
         attach_console();
@@ -60,14 +75,30 @@ fn main() -> ExitCode {
     desk_ui::perf::trace::init(started);
     desk_ui::perf::trace::mark("main");
 
-    match cli::parse(std::env::args_os().skip(1)) {
-        Ok(Cli::Window(opts)) => match desk_ui::app::run(started, opts) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("strategy-desk: {e:#}");
-                ExitCode::FAILURE
+    match cli {
+        Ok(Cli::Window(opts)) => {
+            // A Windows shutdown ends the process without returning here: the
+            // session watch ends the journal itself ("os shutdown").
+            desk_ui::journal::watch_os_session();
+            let r = desk_ui::app::run(started, opts);
+            if let Some(j) = app_journal.as_mut() {
+                match &r {
+                    Ok(()) => j.end(desk_ui::journal::end_reason().as_str()),
+                    Err(e) => {
+                        let error = format!("{e:#}");
+                        tracing::error!(target: "desk_ui::session", error, "session: the window failed");
+                        j.end("window failed");
+                    }
+                }
             }
-        },
+            match r {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("strategy-desk: {e:#}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Ok(Cli::Run { window, date }) => {
             // Both seams are for the binary-level tests (CONTRACTS «Тестовые
             // швы»); a scheduled run sets neither and gets the platform data

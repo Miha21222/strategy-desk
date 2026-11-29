@@ -187,7 +187,15 @@ fn tick(hwnd: HWND) {
             if let Ok(mut plan) = l.shared.plan.lock() {
                 if let Some(r) = due(chrono::Utc::now(), &plan.settings, &plan.shown) {
                     plan.shown.insert(r);
-                    if !l.shared.focused.load(Ordering::Relaxed) {
+                    let in_front = l.shared.focused.load(Ordering::Relaxed);
+                    tracing::info!(
+                        target: "desk_ui::tray",
+                        date = %r.date,
+                        window = r.window.as_str(),
+                        in_front,
+                        "reminder due"
+                    );
+                    if !in_front {
                         l.last = Some(r);
                         show = Some(r);
                     }
@@ -202,9 +210,8 @@ fn tick(hwnd: HWND) {
         fill(&mut nid.szInfoTitle, "Strategy Desk");
         fill(&mut nid.szInfo, t(text_key(r.window)));
         // SAFETY: `nid` lives across the call.
-        unsafe {
-            Shell_NotifyIconW(NIM_MODIFY, &nid);
-        }
+        let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) } != 0;
+        tracing::info!(target: "desk_ui::tray", window = r.window.as_str(), ok, "reminder shown");
     }
 }
 
