@@ -53,14 +53,15 @@ jobs:
         run: "'{0:N1} MB' -f ((Get-Item target/release/strategy-desk.exe).Length / 1MB)"
       # Windows PowerShell 5.1 reads a .ps1 without a BOM in the ANSI code page
       # (docs/rust/TEAM.md): every script the owner runs locally (scripts/rust)
-      # is ASCII or starts with a UTF-8 BOM. .github/e2e runs under pwsh 7 only,
-      # which reads UTF-8 without a BOM.
+      # and the 5.1 release smoke (rust/packaging/smoke) is ASCII or starts with
+      # a UTF-8 BOM. .github/e2e runs under pwsh 7 only, which reads UTF-8
+      # without a BOM.
       - name: Script encodings (ASCII or UTF-8 with BOM)
         shell: pwsh
         working-directory: .
         run: |
           $bad = @()
-          foreach ($f in Get-ChildItem -Recurse -File -Include *.ps1 -Path scripts/rust) {
+          foreach ($f in Get-ChildItem -Recurse -File -Include *.ps1 -Path scripts/rust, rust/packaging/smoke) {
             $b = [IO.File]::ReadAllBytes($f.FullName)
             $bom = $b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
             if (-not $bom -and @($b | Where-Object { $_ -gt 0x7F }).Count -gt 0) { $bad += $f.FullName }
