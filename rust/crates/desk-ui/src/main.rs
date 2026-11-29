@@ -69,13 +69,17 @@ fn main() -> ExitCode {
             }
         },
         Ok(Cli::Run { window, date }) => {
-            let secrets = desk_app::secrets::KeyringStore::new();
+            // Both seams are for the binary-level tests (CONTRACTS «Тестовые
+            // швы»); a scheduled run sets neither and gets the platform data
+            // dir and the Credential Manager.
+            let data_dir = desk_app::paths::data_dir_from_env();
+            let secrets = desk_app::secrets::store_for_run(data_dir.as_deref());
             let code = desk_app::run::run(desk_app::run::RunArgs {
                 window,
                 date,
                 now: chrono::Utc::now(),
-                data_dir: None,
-                secrets: &secrets,
+                data_dir,
+                secrets: secrets.as_ref(),
                 claude: Default::default(),
             });
             ExitCode::from(u8::try_from(code).unwrap_or(1))

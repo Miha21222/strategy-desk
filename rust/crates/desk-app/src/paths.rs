@@ -15,6 +15,19 @@ pub fn data_dir(override_dir: Option<&Path>) -> Option<PathBuf> {
         .or_else(default_data_dir)
 }
 
+/// Test seam of the headless run (`strategy-desk run …`): a data folder in
+/// place of the platform one, so a test spawning the real exe never touches
+/// the owner's settings, logs or run lock. An overridden data dir counts as
+/// «not the real one» everywhere (no Electron import, no default vault).
+pub const DATA_DIR_ENV: &str = "DESK_DATA_DIR";
+
+/// `DESK_DATA_DIR`, when set and non-empty.
+pub fn data_dir_from_env() -> Option<PathBuf> {
+    std::env::var_os(DATA_DIR_ENV)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn settings_file(data: &Path) -> PathBuf {
     data.join("settings.json")
 }

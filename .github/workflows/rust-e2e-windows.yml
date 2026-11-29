@@ -1,0 +1,193 @@
+# Stage 6 as a NEW WINDOWS USER (docs/rust/TZ.md, «мастер с нуля до
+# запланированного обзора»): a clean windows-latest VM stands in for a
+# trader's PC that has never seen the desk. Real OS pieces only — the
+# Credential Manager, the Task Scheduler starting the built exe, HKCU, a real
+# `uv sync` of tvmcp, a window drawn with software OpenGL.
+#
+# The Rust checks live in rust/crates/desk-app/tests/e2e_windows.rs (#[ignore],
+# and they refuse to run anywhere but a GitHub-hosted runner with
+# DESK_E2E_FRESH_VM=1: they rewrite the schedule of the account running them).
+# Each step prints PASS / FAIL / SKIPPED through .github/e2e/step.ps1; the
+# summary step fails the job on any FAIL and uploads summary.md + all logs.
+name: Rust e2e (fresh Windows user)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [rust-qa-func]
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust-e2e-windows.yml"
+      - ".github/e2e/**"
+
+concurrency:
+  group: rust-e2e-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  DESK_E2E_FRESH_VM: "1"
+  # Mesa llvmpipe for a VM without OpenGL 3 (pal1000/mesa-dist-win), pinned.
+  # Pinned from run 46267524602 (pal1000/mesa-dist-win «latest» on 2026-11-29).
+  MESA_VERSION: "26.3.1"
+  MESA_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
+
+jobs:
+  fresh-user:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The machine
+        run: |
+          "E2E_DIR=$env:RUNNER_TEMP\e2e" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "EXE=$env:GITHUB_WORKSPACE\rust\target\release\strategy-desk.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "user $env:USERNAME, runner $env:RUNNER_ENVIRONMENT, zone $((Get-TimeZone).Id), $((Get-CimInstance Win32_OperatingSystem).Caption)"
+          "APPDATA $env:APPDATA; strategy-desk-rs there: $(Test-Path "$env:APPDATA\strategy-desk-rs")"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+          key: e2e-release
+          # Iterating on a red run must not mean a cold release build each time.
+          cache-on-failure: true
+
+      - name: Build (release exe, fake-claude, the test binaries)
+        working-directory: rust
+        run: |
+          cargo build --release -p desk-ui --bin strategy-desk -p desk-bench --bin fake-claude
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release -p desk-app --test e2e_windows --test vault_create_task --no-run
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --release -p desk-ui --test run_exe --no-run
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "{0:N1} MB" -f ((Get-Item $env:EXE).Length / 1MB)
+
+      - name: A trader in Kyiv
+        run: |
+          & .github/e2e/step.ps1 -Name timezone -Block {
+            Set-TimeZone -Id 'FLE Standard Time'
+            $z = (Get-TimeZone).Id
+            if ($z -ne 'FLE Standard Time') { throw "zone is $z" }
+            "PASS the PC zone is $z (Kyiv): the jobs' minutes are Kyiv minutes"
+          }
+
+      - name: Binary-level run tests (the exe as the scheduler starts it)
+        working-directory: rust
+        run: |
+          & ../.github/e2e/step.ps1 -Name binary-run -Block {
+            cargo test --release -p desk-ui --test run_exe -- --test-threads=1
+          }
+
+      - name: vault-create from the synthetic template
+        working-directory: rust
+        run: |
+          & ../.github/e2e/step.ps1 -Name vault-create -Block {
+            cargo test --release -p desk-app --test vault_create_task -- --nocapture
+          }
+
+      - name: Keyring (Credential Manager)
+        working-directory: rust
+        run: |
+          & ../.github/e2e/step.ps1 -Name keyring -Block {
+            cargo test --release -p desk-app --test e2e_windows -- --ignored --exact keyring_round_trip_in_the_credential_manager --nocapture
+          }
+
+      - name: Scheduler register (legacy + stale jobs present)
+        working-directory: rust
+        env:
+          DESK_E2E_EXE: ${{ env.EXE }}
+        run: |
+          & ../.github/e2e/step.ps1 -Name scheduler-register -Block {
+            cargo test --release -p desk-app --test e2e_windows -- --ignored --exact scheduler_1_register_replaces_the_old_and_stale_jobs --nocapture
+          }
+
+      - name: Task Scheduler -> exe -> log
+        working-directory: rust
+        run: |
+          & ../.github/e2e/step.ps1 -Name scheduler-start -Block {
+            cargo test --release -p desk-app --test e2e_windows -- --ignored --exact scheduler_2_a_started_job_runs_the_exe_and_it_logs --nocapture
+          }
+
+      - name: Scheduler unregister
+        working-directory: rust
+        run: |
+          & ../.github/e2e/step.ps1 -Name scheduler-unregister -Block {
+            cargo test --release -p desk-app --test e2e_windows -- --ignored --exact scheduler_3_unregister_leaves_nothing --nocapture
+          }
+
+      # The installer's layout (rust/packaging/installer.nsi): strategy-desk.exe +
+      # tvmcp\ at the pinned commit, NO uv — provision_runtime downloads the
+      # pinned uv itself (rust/packaging/pins.toml). No uv on PATH either.
+      - name: provision-runtime (pinned uv download + real uv sync of tvmcp)
+        working-directory: rust
+        run: |
+          & ../.github/e2e/step.ps1 -Name provision-runtime -Block {
+            $pin = { param($k) (Select-String -Path packaging/pins.toml -Pattern "^$k\s*=\s*`"(.*)`"").Matches[0].Groups[1].Value }
+            $repo = & $pin 'tvmcp_repo'; $rev = & $pin 'tvmcp_commit'
+            if (Get-Command uv -ErrorAction SilentlyContinue) { "note: a uv is on PATH: $((Get-Command uv).Source)" }
+            $stage = Join-Path $env:RUNNER_TEMP 'stage'
+            $src = Join-Path $env:RUNNER_TEMP 'tvmcp-src'
+            git init -q $src
+            git -C $src fetch -q --depth 1 $repo $rev
+            if ($LASTEXITCODE) { throw "SKIP: cannot fetch $repo@$rev" }
+            git -C $src checkout -q FETCH_HEAD
+            # What scripts/rust/build-installer.ps1 stages as the payload.
+            New-Item -ItemType Directory -Force (Join-Path $stage 'tvmcp') | Out-Null
+            foreach ($i in 'pyproject.toml', 'uv.lock', 'README.md', 'LICENSE', 'src', 'scripts') {
+              Copy-Item -Recurse (Join-Path $src $i) (Join-Path $stage 'tvmcp')
+            }
+            "payload: tvmcp @ $rev, no uv.exe"
+            $env:DESK_E2E_STAGE = $stage
+            $env:DESK_E2E_PY_DATA = Join-Path $env:RUNNER_TEMP 'sdpy'
+            cargo test --release -p desk-app --test e2e_windows -- --ignored --exact provision_runtime_builds_the_venv_from_the_payload --nocapture
+          }
+
+      - name: GUI — Mesa llvmpipe next to the exe
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          & .github/e2e/step.ps1 -Name gui-mesa -Block { & .github/e2e/gui.ps1 -What mesa -Exe $env:EXE }
+
+      - name: GUI — --demo --bench-data-ready
+        run: |
+          & .github/e2e/step.ps1 -Name gui-bench -Block { & .github/e2e/gui.ps1 -What bench -Exe $env:EXE }
+
+      - name: GUI — --demo + screenshot
+        run: |
+          & .github/e2e/step.ps1 -Name gui-screenshot -Block { & .github/e2e/gui.ps1 -What shot -Exe $env:EXE }
+
+      - name: Summary
+        if: always()
+        run: |
+          $logs = "$env:APPDATA\strategy-desk-rs\logs"
+          if (Test-Path $logs) { Copy-Item -Recurse $logs (Join-Path $env:E2E_DIR 'desk-logs') }
+          & .github/e2e/summary.ps1 -Expect timezone, binary-run, vault-create, keyring, scheduler-register, scheduler-start, scheduler-unregister, provision-runtime, gui-mesa, gui-bench, gui-screenshot
+
+      # The artifacts' blob host may be unreachable for whoever reads the run
+      # (an agent behind an allowlist): the screenshot also goes into the log.
+      - name: Screenshot into the log (base64)
+        if: always()
+        run: |
+          $png = Join-Path $env:E2E_DIR 'gui-demo-screenshot.png'
+          if (-not (Test-Path $png)) { 'no screenshot'; exit 0 }
+          $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes($png))
+          "SCREENSHOT-BEGIN $((Get-FileHash -Algorithm SHA256 $png).Hash.ToLowerInvariant()) $($b.Length)"
+          for ($i = 0; $i -lt $b.Length; $i += 4000) { 'B64 ' + $b.Substring($i, [Math]::Min(4000, $b.Length - $i)) }
+          'SCREENSHOT-END'
+
+      - name: Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-e2e-windows
+          path: ${{ env.E2E_DIR }}
+          if-no-files-found: warn

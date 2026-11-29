@@ -1,6 +1,6 @@
 # План тестов Strategy Desk на Rust
 
-Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обновлено под тезисный дизайн desk-ui (`rust` 34524ae)
+Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обновлено под тезисный дизайн desk-ui (`rust` 34524ae) · 29.11: уровни B и V (exe и чистая ВМ Windows)
 
 Что и как проверяем в Rust-версии, чтобы она вела себя для трейдера так же, как Electron 0.2.3, а там, где ТЗ меняет поведение, — так, как написано в ТЗ. Тесты пишутся по ТЗ и по поведению старого TS (TEAM.md, правила 3 и 4), а не по коду реализации.
 
@@ -14,8 +14,12 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | G | golden: ответ Rust = сохранённый ответ старого приложения | `desk-core/tests/golden_*.rs`, `rust/fixtures/golden`, `rust/fixtures/edge` | `cargo test -p desk-core --features golden` |
 | I | интеграция: несколько частей вместе, временный vault, поддельный `claude` (скрипт, печатающий stream-json) | `desk-app/tests/*.rs` | `cargo test` (Linux и windows-latest в CI) |
 | S | снимок UI: `egui_kittest`, кадр сравнивается со снимком `scripts/preview/preview.sh` на тех же шагах `steps.json` | `desk-ui/tests/*.rs`, `rust/fixtures/reference-ui/`, `docs/rust/UI_CHECKLIST.md` | `cargo test -p desk-ui` |
+| B | **уровень exe**: собранный `strategy-desk` запускается как процесс (`run --window …` — так его зовёт Планировщик), проверяются код выхода и лог; швы `DESK_DATA_DIR`, `DESK_TEST_SECRETS=file`, `DESK_CLAUDE_BIN` (CONTRACTS.md «Тестовые швы») | `desk-ui/tests/run_exe.rs` | `cargo test --workspace` (Linux и windows-latest в CI) |
 | E | e2e: собранный `strategy-desk.exe` на demo-vault, сценарий дня с поддельным временем (`DESK_NOW=`) и поддельным `claude` | `rust/fixtures/e2e/` + скрипт | CI windows-latest |
+| V | **чистая ВМ Windows = «новый пользователь»**: настоящие Диспетчер учётных данных, Планировщик (регистрация, запуск задачи → exe → лог, снятие), HKCU, `uv sync` tvmcp, окно на программном OpenGL + снимок экрана | `desk-app/tests/e2e_windows.rs` (`#[ignore]`, работает только на GitHub-hosted runner с `DESK_E2E_FRESH_VM=1`), `.github/workflows/rust-e2e-windows.yml`, `.github/e2e/*.ps1` | GitHub Actions windows-latest, по push в `rust-qa-func` или вручную |
 | W | вручную на Windows-ПК владельца (или чистой учётке) | чек-лист в этом файле | человек |
+
+**Почему уровень B.** `run --window …` в exe однажды был заглушкой, а все тесты `desk_app::run::run()` были зелёными: функция работала, бинарник её не вызывал. Любое поведение, которое видит Планировщик или ярлык (коды выхода, разбор argv, какой store секретов, какая папка данных), проверяется на собранном exe, не только на функции.
 
 **ПК** в колонке — случаю нужен Windows-ПК владельца (Планировщик, Диспетчер учётных данных, трей, TradingView, установщик, реальный NTFS/OneDrive). Правило 6 TEAM.md: ничего не запускать на ПК владельца в 16:25–18:30 по Киеву. Остальное идёт в облаке и в CI.
 
@@ -252,13 +256,18 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | U | `due_window` не смотрит на `schedule.enabled`: выключить расписание = снять задачи из Планировщика (`scheduler_unregister`, дело desk-app); пока задача есть и сработала, решает только время | `due_window` при `enabled = false` = как при `true` | |
 | U | **«решает due_window»**: окно, плановая минута которого ≤ now < минута + 30 (предложение QA; второй триггер США всегда в 60 мин). 2026-10-26 15:00 и 15:05 → `us`; **16:00 → нет** (задача на 16:00 в неделю 15:00 выходит с кодом 0 без работы); 2026-11-27 15:00 → нет, 16:00 → `us`; 09:59 → `eu`, 10:00 → нет; 20:29 → `review`, 20:30 → нет | = `schedule.json` → `due_window` (52 случая) | |
 | I | `run --window us` в 16:00 недели 15:00: код 0, строка лога «не время окна us (15:00)», `claude` не запускался, в vault ничего | лог, 0 процессов | |
+| B | exe `run --window <окно, которому сейчас не время>` без `--date`: код 0, лог `run-<D>-<w>.log` = «not this window's minute: nothing to do», `claude` не запускался — **авто** `run_exe.rs::not_this_windows_minute_without_date_is_exit_0_and_nothing_runs` | код, лог | |
 | I | `run` без vault в настройках / папки нет: код 1, «vault не задан» / «папки нет: <путь>», `claude` не запускался | лог, код | |
+| B | exe без vault: код 1, «no vault» — **авто** `run_exe.rs::no_vault_is_exit_1`; на Linux ещё и: подменённая папка данных **не** импортирует `config.json` Electron и не берёт `Документы\Strategy Desk` (баг 29.11, исправлен) — `an_overridden_data_dir_never_picks_up_the_owners_config_or_documents` | код, лог, `settings.json` | |
 | I | `run` без sessionid в Диспетчере учётных данных: код 1, «нет sessionid TradingView — мастер, шаг «Сессия»» (предложение QA: обзор без данных TradingView — не обзор) | лог, код | |
+| B | exe с vault, без sessionid: код 1, «no TradingView sessionid», в логе `secrets: FileStore(TEST…)`, `claude` не запускался — **авто** `run_exe.rs::a_vault_without_a_sessionid_is_exit_1_and_claude_is_not_started` | код, лог | |
 | I | `run` без `claude` (`DESK_CLAUDE_BIN` пуст, PATH без него): код 1, «claude не найден» | лог, код | |
-| I | `run --window asia`, `run --window`, `run --date 2026-13-45`: код 1 и строка «использование: strategy-desk run --window eu\|us\|review [--date ГГГГ-ММ-ДД]»; окно не открывается | код, вывод | |
+| B | `run`, `run --window`, `run --window asia`, `run --window eu --date 2026-13-01`, `run --window eu --extra`, `--no-such-flag`: **код 2** (контракт exe: 0 / 1 / 2 = использование) и `usage: strategy-desk … run --window eu\|us\|review` в stderr; окно не открывается, в папке данных ничего; `run --help` → 0 — **авто** `run_exe.rs::bad_arguments_are_exit_2_with_the_usage_and_touch_nothing` | код, вывод | |
 | I | `run --window eu --date 2026-11-25` (явная дата, пересборка): `due_window` не спрашивается, пользователь `claude` получает `/macro-review eu 2026-11-25` | stdin поддельного `claude` | |
 | I | успешный `run`: код 0; лог `%APPDATA%\strategy-desk-rs\logs\run-2026-11-27-eu.log` — начало, `session_id`, стоимость, конец; `claude` умер посреди → код 1 и хвост stderr в логе | лог | |
+| B | exe + sessionid в тестовом store + `DESK_CLAUDE_BIN=fake-claude`: код 0, в логе путь фейка, ключ `TV_SESSIONID` без значения, текст фейка, `[cost]`, `== exit exit status: 0`, замок снят; фейк умер посреди (`FAKE_CLAUDE_DIE_AFTER`) → код 1 и его stderr; чужой свежий `run.lock` → код 0 «another run» — **авто** `run_exe.rs` (3 теста) | код, лог | |
 | I | два `run` одного окна одновременно: второй видит замок и выходит с 0 «уже идёт» | код, лог | |
+| V | **на чистой ВМ** (`rust-e2e-windows.yml`): заранее созданы `Trading Macro EU/US`, `Trading Review`, устаревшие «Strategy Desk US 1500» (чужое действие) и «Strategy Desk EU 0900»; в HKCU `TV_SESSIONID`; задача `scheduler_register` через `tasks::plan` + `tasks::start` → ровно `triggers()` (EU 0930, US 1500, US 1600, Review 2000), у каждой действие `"<exe>" run --window <w>`, время = минута Киева (пояс ВМ — FLE Standard Time), DaysOfWeek = 62 (пн–пт); старые и устаревшие удалены, `TV_SESSIONID` в HKCU удалён; чтение через свой `Get-ScheduledTask \| ConvertTo-Json`, не через `parse_query` продукта; `Start-ScheduledTask` одной задачи → Планировщик запускает exe → появляется `%APPDATA%\strategy-desk-rs\logs\run-<D>-<w>.log` «not this window's minute», LastTaskResult 0; `scheduler_unregister` → ни одной задачи, `OLD_USER_VARS` очищены — **авто** `e2e_windows.rs::scheduler_1…3` | `Get-ScheduledTask`, реестр, лог | |
 | W | регистрация: 4 задачи на `strategy-desk.exe run --window …` в минуты триггеров, пн–пт, «запускать при пропуске»; **старые задачи `Trading Macro EU`, `Trading Macro US`, `Trading Review` удалены** при перерегистрации (иначе обзор пройдёт дважды); до неё они считаются рабочим расписанием: проверка `scheduler` — `warn` с предложением перерегистрировать, не `fail`; `TV_SESSIONID` из переменных пользователя (HKCU\Environment, туда его писала 0.2.x) удалён | `Get-ScheduledTask`, реестр | ПК |
 | W | часовой пояс ПК не киевский (`timezone_other`): задачи ставятся на местное время, соответствующее киевским минутам, или мастер предупреждает — без тихого сдвига | время триггеров | ПК |
 | W | ПК спал в 09:30 → проснулся в 09:50 → задача догоняет, `due_window` = `eu` (в пределах 30 мин); проснулся в 10:10 → код 0 без работы, окно на экране «не было» | журнал задач, лог | ПК |
@@ -267,9 +276,9 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 
 | Ур. | Случай | Критерий | ПК |
 | --- | --- | --- | --- |
-| I | пустая папка → все файлы шаблона; второй запуск — 0 записанных файлов | список записанных | |
-| I | **только недостающее, ничего не перезаписывать**: в vault изменён `indices-kb/config/scale.json` и удалён `indices-kb/tools/scale.py` → записан только `scale.py`; у `scale.json` те же байты и то же время изменения; `state/`, `journal/`, заметки не тронуты | хэши, mtime | |
-| I | папка с чужими файлами (`vault_stranger`): задача отказывается, ничего не пишет (проверка и так предлагает только «выбрать другую») | 0 записей, ключ ошибки | |
+| I | пустая папка → все файлы шаблона; второй запуск — 0 записанных файлов — **авто** `desk-app/tests/vault_create_task.rs` (через `tasks::plan` + `tasks::start`, синтетический шаблон `rust/fixtures/vault-template`, папка «Тест O'Neil vault»; байт в байт, включая BOM и CRLF у `.ps1`; второй запуск не меняет ни байта, ни mtime); в CI Linux + Windows и шагом `vault-create` на чистой ВМ | список записанных | |
+| I | **только недостающее, ничего не перезаписывать** (**авто** `vault_create_task.rs::the_owners_edits_are_kept_and_only_a_missing_file_comes_back`, там удалён `journal/lessons.md`): в vault изменён `indices-kb/config/scale.json` и удалён `indices-kb/tools/scale.py` → записан только `scale.py`; у `scale.json` те же байты и то же время изменения; `state/`, `journal/`, заметки не тронуты | хэши, mtime | |
+| I | папка с чужими файлами (`vault_stranger`, **авто** `a_stranger_folder_is_refused_and_left_alone`): задача отказывается, ничего не пишет (проверка и так предлагает только «выбрать другую») | 0 записей, ключ ошибки | |
 | I | сборка без шаблона (этап 7 ещё не подготовил `resources/vault-template`): проверка — пояснение (`vault_missing_no_template`), задача — ошибка «шаблона нет в этой сборке», без записи | ключ | |
 | W | путь с кириллицей и пробелами (`C:\Users\<имя>\Documents\Strategy Desk`), папка в OneDrive | vault создан | ПК |
 
@@ -281,6 +290,7 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | --- | --- | --- | --- |
 | U | команда `uv sync --frozen` в `%APPDATA%\strategy-desk-rs\py`, без `--extra kb`; env `NUMBA_CACHE_DIR`, `PYTHONPYCACHEPREFIX`, `PYTHONIOENCODING=utf-8`; внешний режим, когда в настройках полный checkout + `uv` в PATH (`preferExternal`) | спецификация | |
 | G | состояния = старые: не построена → `fail` + `provision_runtime`; построена из другого `uv.lock` → `warn` + `provision_runtime`; повреждён payload → `fail` без кнопки | `runtime_missing`, `runtime_stale`, `runtime_payload_broken` | |
+| V | **на чистой ВМ**: раскладка установщика (`rust/packaging/installer.nsi`): `tvmcp\` на коммите из `pins.toml`, **без uv**, uv нет и в PATH; `runtime::resolve` → Bundled + `uv_download` (закреплённый uv из `pins.toml`), `fact` до: payload_ok, не построена; задача `provision_runtime` скачивает и проверяет uv, затем `uv sync --frozen --no-dev --managed-python --python 3.13` → ok, uv на месте, маркер, `fact.provisioned`; venv-python выполняет `TOOLS_IMPORT_CODE` (`import pandas, tvmcp`) — **авто** `e2e_windows.rs::provision_runtime_builds_the_venv_from_the_payload`; нет uv / нет доступа к репо → SKIPPED с причиной | `fact`, вывод python | |
 | W | первый запуск на чистой учётке строит среду, повторный — нет; «Очистить рантайм» удаляет только `py\` | живой запуск | ПК |
 
 #### №23 (часть этапа 6). Настройки и секреты
@@ -292,7 +302,8 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | G | **неизвестные поля** (`futureField`, `profile`, legacy) не роняют импорт и не попадают в `settings.json` | `rust` | |
 | I | **секреты никогда**: зашифрованные Chromium `apiKeyEnc`, `tvSessionEnc` не переносятся (`has_tv_session = false` после импорта, мастер попросит ввести cookie заново — ТЗ); канарейка `QA_CANARY_SESSION_1234567890abcd` после «Сохранить» есть только в Диспетчере учётных данных: её нет в `settings.json`, в логах `run`, в argv `claude` (только в env), в снимке, в выводе задач, в тексте паники | grep по всем файлам `%APPDATA%\strategy-desk-rs` + argv | |
 | I | `settings.json` пишется атомарно (временный + rename); битый `settings.json` → умолчания + ошибка в снимке, без паники; первый старт без `settings.json` импортирует старый `config.json` ровно один раз | файлы | |
-| W | sessionid в Диспетчере учётных данных: сервис `strategy-desk`, ключ `tv_session`; «Проверить» → `session_check` | `cmdkey /list` | ПК |
+| V | **на чистой ВМ**: настоящий `KeyringStore`: у нового пользователя пусто; `test-session-not-real` отклонён по форме до записи; `testsessionnotreal0000` записан, читается вторым экземпляром, виден в `cmdkey /list` как `strategy-desk`; Debug без значения; удаление (дважды — без ошибки) → пусто и в `cmdkey` — **авто** `e2e_windows.rs::keyring_round_trip_in_the_credential_manager` | `cmdkey /list` | |
+| W | sessionid в Диспетчере учётных данных: сервис `strategy-desk`, ключ `tv_session`; «Проверить» → `session_check` (настоящий cookie, запрос в TradingView) | `cmdkey /list` | ПК |
 
 #### Этап 6 на Windows: чек-лист владельца («новый пользователь Windows: мастер с нуля до запланированного обзора»)
 
@@ -308,6 +319,42 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 - [ ] 8. «Готово». Мастер больше не открывается сам; пропущенная страница даёт примечание там, где ослабла функция.
 - [ ] 9. Ближайшее окно: обзор пришёл сам (лог `logs\run-<дата>-<окно>.log`, код 0), экран обновился без нажатий; задача второй минуты США в тот же день отработала с кодом 0 без работы.
 - [ ] 10. Перезагрузка ПК → Desk открывается, настройки и чаты на месте, лампочки проверились один раз при старте.
+
+#### Этап 6 на чистой ВМ: что из чек-листа уже автоматизировано (`rust-e2e-windows.yml`)
+
+Пока ПК владельца не может принять «нового пользователя», его роль играет чистая ВМ GitHub windows-latest:
+учётная запись, которая никогда не видела Desk, пояс ВМ переставлен на `FLE Standard Time` (трейдер в Киеве).
+Запуск — push в `rust-qa-func` или вручную (`workflow_dispatch`); каждая проверка печатает
+PASS / FAIL / SKIPPED (`.github/e2e/step.ps1`), шаг «Summary» собирает `summary.md` и роняет job на любом FAIL;
+артефакт `rust-e2e-windows` — `summary.md`, логи шагов, логи `run`, `gui-bench.json`, снимок экрана (он же
+base64 в логе job, если хост артефактов недоступен).
+
+| Шаг | Пункт чек-листа | Что настоящее | Тест |
+| --- | --- | --- | --- |
+| `timezone` | — | пояс Windows | `Set-TimeZone` |
+| `binary-run` | 9 (код и лог `run`) | собранный release exe, процесс, файлы | `desk-ui/tests/run_exe.rs` (7 случаев на Windows, 8 на Linux) |
+| `vault-create` | 2 | NTFS, кириллица и `'` в пути, BOM/CRLF | `desk-app/tests/vault_create_task.rs` |
+| `keyring` | 6 (cookie не в файлах) | Диспетчер учётных данных, `cmdkey` | `e2e_windows.rs::keyring_round_trip_in_the_credential_manager` |
+| `scheduler-register` | 7 | Планировщик, HKCU, старые и устаревшие задачи | `e2e_windows.rs::scheduler_1_register_replaces_the_old_and_stale_jobs` |
+| `scheduler-start` | 9 (задача → exe → лог) | `Start-ScheduledTask`, `%APPDATA%\strategy-desk-rs\logs` | `e2e_windows.rs::scheduler_2_a_started_job_runs_the_exe_and_it_logs` |
+| `scheduler-unregister` | «выключить расписание» | Планировщик, HKCU | `e2e_windows.rs::scheduler_3_unregister_leaves_nothing` |
+| `provision-runtime` | 4 | скачивание закреплённого uv (этап 7), `uv sync --frozen` tvmcp из сети, managed Python 3.13, `import pandas, tvmcp` | `e2e_windows.rs::provision_runtime_builds_the_venv_from_the_payload` |
+| `gui-mesa`, `gui-bench`, `gui-screenshot` | 1 (окно открывается) | окно egui на Mesa llvmpipe (sha256 закреплён), `--demo --bench-data-ready`, снимок рабочего стола | `.github/e2e/gui.ps1` |
+
+Числа GUI на ВМ с программным OpenGL — **не** перф-метрики (их меряет QA · перформанс на железе).
+
+Первый зелёный прогон — 29.11, коммит `830e9d1`, https://github.com/Miha21222/strategy-desk/actions/runs/46271058873:
+все 11 шагов PASS (`provision-runtime`: Python 3.13, `pandas 3.0.5 tvmcp ok`; `gui-bench`:
+`first_frame_ms` 268, `data_ready_ms` 311 на llvmpipe). Два прогона до него нашли два бага продукта:
+`uv sync` без закреплённого Python брал 3.15.2, под которую нет колёс numba (исправлено `PROVISION_PYTHON`),
+и мастер первого запуска закрывал день у `--demo` / `--bench-*` (исправлено `wizard_on_first_run`).
+После слияния этапа 7 (exe без консоли, uv не в установщике, а скачивается по `pins.toml`) — снова 11/11 PASS:
+https://github.com/Miha21222/strategy-desk/actions/runs/46273065127 (`519a500`; `provision-runtime`: закреплённый
+uv 0.13.10 скачан, Python 3.13, `pandas 3.0.5 tvmcp ok`).
+
+Остаётся владельцу (пункты 3, 5, 6, 8, 10 и живые части 4, 9): настоящий вход в Claude (`claude auth login`),
+настоящий sessionid и `session_check` против TradingView, TradingView Desktop (MSIX) с портом, мастер руками,
+обзор в реальную минуту окна с настоящим `claude`, перезагрузка.
 
 ### №21. Окна по часам биржи
 
@@ -572,12 +619,12 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | # | Проверка | Почему не в облаке |
 | --- | --- | --- |
 | P1 | офлайн `scale.py review --date <D>` читает `human_read` / `day_answers` от Rust (№3, №10) | Python vault и реальный скилл |
-| P2 | Планировщик: `run --window eu|us|review` без окна, сон ПК, рассинхрон 2026-10-26 (№18, V2) | Task Scheduler |
-| P3 | sessionid в Диспетчере учётных данных, не в HKCU (№18) | Credential Manager |
+| P2 | Планировщик: сон ПК, рассинхрон 2026-10-26, обзор в настоящую минуту окна (№18, V2). Регистрация / запуск задачи → exe → лог / снятие — уже на чистой ВМ (уровень V) | Task Scheduler на живом ПК, сон |
+| P3 | sessionid владельца в Диспетчере учётных данных и `session_check` против TradingView. Запись / чтение / удаление и «не в HKCU» — уже на чистой ВМ (V) | настоящий cookie |
 | P4 | трей и уведомление к окну (№24) | Windows shell |
 | P5 | лампочки и «Запустить TradingView» (№16) | TradingView Desktop (MSIX) |
 | P6 | мастер на новой учётке, установка Claude Code официальным установщиком (№17) | чистая учётка, сеть, установщик |
-| P7 | venv в `%APPDATA%`, «Очистить рантайм» (№20) | uv, numba, Windows-пути |
+| P7 | «Очистить рантайм», повторный старт без пересборки (№20). Первое построение venv из payload — уже на чистой ВМ (V) | живой ПК |
 | P8 | обновление 0.3.0 → 0.3.1 (№22), антивирус с проверкой HTTPS | установщик, GitHub Releases |
 | P9 | watcher на NTFS и под OneDrive, кириллица и пробелы в пути (№12, №19) | файловая система |
 | P10 | 150 % и 4K (№2), холодный старт и Defender (метрики QA · перформанс) | железо |
@@ -596,11 +643,13 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | --- | --- | --- |
 | U — юнит | 46 | 0 |
 | G — golden | 31 | 0 |
-| I — интеграция | 55 | 0 |
+| I — интеграция | 54 | 0 |
 | S — снимок UI | 26 | 0 |
+| B — уровень exe | 5 | 0 |
 | E — e2e | 6 | 1 |
+| V — чистая ВМ Windows | 3 | 0 |
 | W — вручную на Windows | 18 | 18 |
-| **Всего** | **182** | **19** |
+| **Всего** | **189** | **19** |
 
 Плюс 6 сценариев дня (раздел 2), 16 строк таблицы «Сначала человек» (раздел 4) и 36 причуд TS (раздел 7: Q1–Q25, чат C1–C6, мастер и настройки S1–S5), плюс чек-лист владельца для этапа 6 на Windows (10 пунктов).
 

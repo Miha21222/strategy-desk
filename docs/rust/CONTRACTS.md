@@ -86,6 +86,22 @@ pub enum DriverEvent {
 | `DESK_CLAUDE_BIN=<exe>` | desk-app | запускать этот exe вместо `claude` (для `fake-claude`) |
 | `DESK_BENCH_WATCH=1` | desk-app | строка в stderr с `t_unix_ms` на каждый новый `rev` |
 
+## Тестовые швы безоконного `run` (QA · функционал, 29.11)
+
+Тесты уровня exe (`desk-ui/tests/run_exe.rs`) запускают собранный `strategy-desk run …` так, как его
+запускает Планировщик. Чтобы такой запуск не трогал данные и Диспетчер учётных данных владельца:
+
+| Шов | Где | Что делает |
+| --- | --- | --- |
+| `DESK_DATA_DIR=<dir>` | desk-app `paths::data_dir_from_env`, читает `main` только для `run` | папка данных вместо `%APPDATA%\strategy-desk-rs`; такая папка считается «не настоящей»: без импорта `config.json` Electron и без `Documents\Strategy Desk` (как у `AppConfig` с `data_dir`) |
+| `DESK_TEST_SECRETS=file` | desk-app `secrets::store_for_run` | секреты из `<data>/test-secrets.json` (`FileStore`, открытый JSON) вместо keyring — **только** вместе с `DESK_DATA_DIR`, и не если эта папка = настоящая папка данных. Обычный запуск (Планировщик, ярлык) не задаёт ни одной переменной и всегда получает Диспетчер учётных данных. Лог запуска пишет `secrets: FileStore(TEST, …)` / `secrets: KeyringStore …` — значения никогда |
+| `DESK_CLAUDE_BIN=<exe>` | уже был (см. выше) | в тестах — `fake-claude` из desk-bench, его собирает `cargo test --workspace` (`desk-bench/tests/fake_claude_bin.rs`) |
+
+`desk-app/tests/e2e_windows.rs` (настоящие keyring, Планировщик, HKCU, `uv sync`) — `#[ignore]` и
+отказывается работать без `DESK_E2E_FRESH_VM=1` + `GITHUB_ACTIONS=true` + `RUNNER_ENVIRONMENT=github-hosted`:
+он удаляет все задачи «Strategy Desk *» / «Trading Macro *» пользователя. Гоняет его только
+`.github/workflows/rust-e2e-windows.yml`.
+
 ## Решения тимлида (25.11)
 
 - Проверка года 1000–9999 для имён файлов владельца переезжает в `desk_core::names`; в desk-app второй копии нет.
