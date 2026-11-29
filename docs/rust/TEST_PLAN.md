@@ -290,7 +290,7 @@ Nov 25, 2026 · QA · функционал (ветка `rust-qa-func`) · обн
 | --- | --- | --- | --- |
 | U | команда `uv sync --frozen` в `%APPDATA%\strategy-desk-rs\py`, без `--extra kb`; env `NUMBA_CACHE_DIR`, `PYTHONPYCACHEPREFIX`, `PYTHONIOENCODING=utf-8`; внешний режим, когда в настройках полный checkout + `uv` в PATH (`preferExternal`) | спецификация | |
 | G | состояния = старые: не построена → `fail` + `provision_runtime`; построена из другого `uv.lock` → `warn` + `provision_runtime`; повреждён payload → `fail` без кнопки | `runtime_missing`, `runtime_stale`, `runtime_payload_broken` | |
-| V | **на чистой ВМ**: payload = tvmcp `Miha21222/tradingview-mcp@a1c1bc1` (то, что кладёт `scripts/stage-tvmcp.mjs`) + `uv.exe`; `runtime::resolve` → Bundled, `fact` до: payload_ok, не построена; задача `provision_runtime` (`uv sync --frozen --no-dev --managed-python`) → ok, маркер, `fact.provisioned`; venv-python выполняет `TOOLS_IMPORT_CODE` (`import pandas, tvmcp`) — **авто** `e2e_windows.rs::provision_runtime_builds_the_venv_from_the_payload`; нет uv / нет доступа к репо → SKIPPED с причиной | `fact`, вывод python | |
+| V | **на чистой ВМ**: раскладка установщика (`rust/packaging/installer.nsi`): `tvmcp\` на коммите из `pins.toml`, **без uv**, uv нет и в PATH; `runtime::resolve` → Bundled + `uv_download` (закреплённый uv из `pins.toml`), `fact` до: payload_ok, не построена; задача `provision_runtime` скачивает и проверяет uv, затем `uv sync --frozen --no-dev --managed-python --python 3.13` → ok, uv на месте, маркер, `fact.provisioned`; venv-python выполняет `TOOLS_IMPORT_CODE` (`import pandas, tvmcp`) — **авто** `e2e_windows.rs::provision_runtime_builds_the_venv_from_the_payload`; нет uv / нет доступа к репо → SKIPPED с причиной | `fact`, вывод python | |
 | W | первый запуск на чистой учётке строит среду, повторный — нет; «Очистить рантайм» удаляет только `py\` | живой запуск | ПК |
 
 #### №23 (часть этапа 6). Настройки и секреты
@@ -338,7 +338,7 @@ base64 в логе job, если хост артефактов недоступ�
 | `scheduler-register` | 7 | Планировщик, HKCU, старые и устаревшие задачи | `e2e_windows.rs::scheduler_1_register_replaces_the_old_and_stale_jobs` |
 | `scheduler-start` | 9 (задача → exe → лог) | `Start-ScheduledTask`, `%APPDATA%\strategy-desk-rs\logs` | `e2e_windows.rs::scheduler_2_a_started_job_runs_the_exe_and_it_logs` |
 | `scheduler-unregister` | «выключить расписание» | Планировщик, HKCU | `e2e_windows.rs::scheduler_3_unregister_leaves_nothing` |
-| `provision-runtime` | 4 | `uv sync --frozen` tvmcp из сети, managed Python, `import pandas, tvmcp` | `e2e_windows.rs::provision_runtime_builds_the_venv_from_the_payload` |
+| `provision-runtime` | 4 | скачивание закреплённого uv (этап 7), `uv sync --frozen` tvmcp из сети, managed Python 3.13, `import pandas, tvmcp` | `e2e_windows.rs::provision_runtime_builds_the_venv_from_the_payload` |
 | `gui-mesa`, `gui-bench`, `gui-screenshot` | 1 (окно открывается) | окно egui на Mesa llvmpipe (sha256 закреплён), `--demo --bench-data-ready`, снимок рабочего стола | `.github/e2e/gui.ps1` |
 
 Числа GUI на ВМ с программным OpenGL — **не** перф-метрики (их меряет QA · перформанс на железе).
@@ -366,9 +366,25 @@ base64 в логе job, если хост артефактов недоступ�
 
 | Ур. | Случай | Критерий | ПК |
 | --- | --- | --- | --- |
-| U | сравнение версий (`0.3.0` < `0.3.1` < `0.4.0-rc1`?), проверка раз в сутки | правило | |
-| I | sha256 не совпал → не ставится; идёт чат или обзор → установка откладывается | локальный HTTP-сервер с поддельным релизом | |
-| W | реальное обновление 0.3.0 → 0.3.1 с перезапуском | версия в «Справке» | ПК |
+| U | порядок версий по semver 2.0 (цепочка из спецификации, `0.3.0-dev` < `0.3.0`, `0.10.0` > `0.9.9`), мусор не разбирается | `update::logic` | |
+| U | выбор релиза: новейший опубликованный (не draft, не prerelease, тег не pre-release) с ассетами `strategy-desk-<v>-x64-setup.exe` + `.sha256` по https; релизы Electron и понижение — никогда | `update::logic` | |
+| U | `.sha256`: формат sha256sum (как у релизов Electron, без перевода строки), `*имя`, BOM, CRLF; чужое имя → суммы нет | `update::logic` | |
+| U | «можно ли ставить»: чат → задача → запланированный обзор (`run.lock`) | `update::logic` | |
+| U | проверка раз в сутки от последней (`update.json`), не раньше минуты после старта, не в dev-сборке, не во время загрузки | `update::logic`, `Updater::next_check` | |
+| I | проверка → загрузка → «Установить» через `AppHandle` на `FakeHttp` + `FakeLauncher`: `Available` → `Ready` → `Blocked{ReviewRunning}` при живом `run.lock` → установщик с `/S /RELAUNCH` | `app::tests::update_commands_*` | |
+| I | sha256 не совпал → `Failed{fetch.error.hash}`, файла нет ни под каким именем, «Установить» ничего не делает; нет сети → `Failed{fetch.error.network}`, `checked_at` записан | `update::tests` | |
+| I | uv для `provision_runtime`: колесо с PyPI, две суммы (колесо и `uv.exe`), второй раз без сети, подменённый `uv.exe` скачивается заново; план показывает обе команды | `uv_fetch`, `tasks` (+ настоящее колесо при `DESK_TEST_UV_WHEEL`) | |
+| W | реальное обновление 0.3.0 → 0.3.1 с перезапуском (`DESK_UPDATE_PRETEND=0.0.1` на настоящем релизе — тоже путь) | версия в «Справке» | ПК |
+| W | антивирус с проверкой HTTPS (свой корень в хранилище Windows): проверка обновлений проходит | | ПК |
+
+### Этап 7. Установщик (`rust/packaging/installer.nsi`)
+
+| Ур. | Случай | Критерий | ПК |
+| --- | --- | --- | --- |
+| E | CI-смоук (`rust-release.yml` → `scripts/rust/smoke-installer.ps1`): `/S /D=` в путь с пробелом; exe, `uninstall.exe`, `tvmcp\uv.lock`, нет `uv.exe`; запись в «Приложениях», ярлык; `--help` → 0; `run --window eu --date …` без vault → 1 + лог «no vault»; установка поверх; `uninstall /S` убирает папку, запись, ярлык и оставляет `py`; `/REMOVERUNTIME` удаляет `py` | workflow_dispatch | |
+| W | установка поверх, пока идёт запланированный `strategy-desk run`: установщик ждёт конца обзора и только потом меняет exe | | ПК |
+| W | первый `provision_runtime` после установки: скачивание uv видно в выводе задачи, затем `uv sync --frozen` | | ПК |
+| W | деинсталлятор убирает задачи Планировщика этой установки и не трогает чужие (`Trading Macro *` от Electron) | | ПК |
 
 ### №23. Настройки и «Справка»
 
@@ -606,12 +622,13 @@ base64 в логе job, если хост артефактов недоступ�
 | P5 | лампочки и «Запустить TradingView» (№16) | TradingView Desktop (MSIX) |
 | P6 | мастер на новой учётке, установка Claude Code официальным установщиком (№17) | чистая учётка, сеть, установщик |
 | P7 | «Очистить рантайм», повторный старт без пересборки (№20). Первое построение venv из payload — уже на чистой ВМ (V) | живой ПК |
-| P8 | обновление 0.3.0 → 0.3.1 (№22) | установщик, GitHub Releases |
+| P8 | обновление 0.3.0 → 0.3.1 (№22), антивирус с проверкой HTTPS | установщик, GitHub Releases |
 | P9 | watcher на NTFS и под OneDrive, кириллица и пробелы в пути (№12, №19) | файловая система |
 | P10 | 150 % и 4K (№2), холодный старт и Defender (метрики QA · перформанс) | железо |
 | P11 | имя заметки без учёта регистра (Q13) | NTFS |
 | P12 | 3 живых дня рядом со старым Desk на одном vault (раздел 3, этап 7) | живой день |
 | P13 | мост доски кладёт план к 09:30 (Y15) | ноутбук владельца, Claude |
+| P14 | установщик: ждёт запланированный обзор, первый `provision_runtime` со скачиванием uv, задачи Планировщика при удалении (этап 7) | Task Scheduler, сеть, установщик |
 
 ---
 
@@ -621,15 +638,15 @@ base64 в логе job, если хост артефактов недоступ�
 
 | Уровень | Случаев | Из них на ПК |
 | --- | --- | --- |
-| U — юнит | 42 | 0 |
+| U — юнит | 46 | 0 |
 | G — golden | 31 | 0 |
-| I — интеграция | 52 | 0 |
+| I — интеграция | 54 | 0 |
 | S — снимок UI | 26 | 0 |
 | B — уровень exe | 5 | 0 |
-| E — e2e | 5 | 1 |
+| E — e2e | 6 | 1 |
 | V — чистая ВМ Windows | 3 | 0 |
-| W — вручную на Windows | 14 | 14 |
-| **Всего** | **178** | **15** |
+| W — вручную на Windows | 18 | 18 |
+| **Всего** | **189** | **19** |
 
 Плюс 6 сценариев дня (раздел 2), 16 строк таблицы «Сначала человек» (раздел 4) и 36 причуд TS (раздел 7: Q1–Q25, чат C1–C6, мастер и настройки S1–S5), плюс чек-лист владельца для этапа 6 на Windows (10 пунктов).
 

@@ -1,0 +1,77 @@
+# The Rust desk's installer (stage 7, docs/rust/TZ.md). By hand only: no tag
+# trigger, no GitHub Release. The output is a workflow ARTIFACT built with the
+# DEMO vault template (the real one lives in the owner's vault and is never in
+# git); its name ends in -DEMO.exe, which the in-app updater never picks.
+# Real releases are built on the owner's PC: scripts/rust/build-installer.ps1.
+# workflow_dispatch only works once this file is on main, so until the stage-8
+# switchover the smoke runs on a push to the throwaway branch rust-release-smoke
+# (`git push -f origin HEAD:rust-release-smoke`).
+name: Rust release
+
+on:
+  push:
+    branches: [rust-release-smoke]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to stamp (empty = the workspace version, e.g. 0.3.0-dev)"
+        required: false
+        default: ""
+
+concurrency:
+  group: rust-release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: NSIS (preinstalled on windows-latest; installed if an image ever drops it)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+      - name: Build the installer (demo template; pins + uv lock --check inside)
+        shell: pwsh
+        env:
+          # Through the environment, never spliced into the script text.
+          SD_VERSION: ${{ inputs.version }}
+        run: ./scripts/rust/build-installer.ps1 -Template demo -Version "$env:SD_VERSION" -Out release/rust
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strategy-desk-installer-demo
+          path: release/rust/*
+          if-no-files-found: error
+          retention-days: 14
+
+  smoke:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/rust
+      - uses: actions/download-artifact@v4
+        with:
+          name: strategy-desk-installer-demo
+          path: release/rust
+      - name: The checksum matches
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem release/rust/*-setup-DEMO.exe | Select-Object -First 1
+          $want = (Get-Content -Raw "$($setup.FullName).sha256").Split(' ')[0]
+          $got = (Get-FileHash -Algorithm SHA256 $setup.FullName).Hash.ToLowerInvariant()
+          if ($want -ne $got) { throw "sha256: want $want, got $got" }
+          "sha256 ok: $got"
+      - name: Silent install, run, reinstall, silent uninstall
+        shell: pwsh
+        run: ./scripts/rust/smoke-installer.ps1 -Installer (Get-ChildItem release/rust/*-setup-DEMO.exe | Select-Object -First 1).FullName

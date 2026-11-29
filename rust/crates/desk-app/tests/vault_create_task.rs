@@ -110,7 +110,15 @@ fn run_vault_create(target: &Path, template: Vec<Entry<'static>>) -> Ended {
             }
         })
     };
-    let _running = rt.block_on(async { tasks::start(TaskId::VaultCreate, plan, template, fwd) });
+    let _running = rt.block_on(async {
+        tasks::start(
+            TaskId::VaultCreate,
+            plan,
+            template,
+            desk_app::fetch::default_http(),
+            fwd,
+        )
+    });
     let (ok, key, detail) = rx
         .recv_timeout(Duration::from_secs(60))
         .expect("the task ends");

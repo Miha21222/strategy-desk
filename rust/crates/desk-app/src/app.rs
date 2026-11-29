@@ -27,6 +27,7 @@ use crate::chat::store::{default_data_dir, ChatStore};
 use crate::chat::{ChatCommand, ChatsView, ClaudeLaunch};
 use crate::day::{self, DayMark};
 use crate::diagnose;
+use crate::fetch::Http;
 use crate::ops::{next_prewindow, Ops};
 use crate::paths;
 use crate::secrets::{KeyringStore, SecretStore};
@@ -34,6 +35,7 @@ use crate::shots::{self, LoadedShot, ShotRefused};
 use crate::status::{self, StatusLights};
 use crate::tasks::{Forward as TaskForward, TaskEvent, TaskId, TasksView};
 use crate::tv_launch::{self, LaunchError, Launched};
+use crate::update::{self as upd, logic::Busy, Launcher, Step, UpdateEvent, UpdateView, Updater};
 use crate::vault_write::{self, WriteError};
 use crate::watch::{Changed, StateWatcher, WatchOptions};
 use desk_core::preflight::{build_checks, Check};
@@ -93,6 +95,13 @@ pub enum Command {
     SkipStep(StepId),
     /// «Готово»: the wizard does not open by itself again.
     FinishWizard,
+    /// «Проверить обновления» (the daily check runs by itself when `update_check` is on).
+    CheckUpdate,
+    /// Download the version `Snapshot::update` offers, verified by its sha256.
+    DownloadUpdate,
+    /// Start the downloaded installer and end the desk, unless a chat turn, a
+    /// task or a scheduled review is running (then `UpdateState::Blocked`).
+    InstallUpdate,
 }
 
 /// A screenshot as the UI may find it in the snapshot.
@@ -146,6 +155,8 @@ pub struct Snapshot {
     pub first_run: bool,
     /// The only thing about the sessionid that leaves desk-app.
     pub has_tv_session: bool,
+    /// The updater (stage 7, CONTRACTS «Обновления»).
+    pub update: Arc<UpdateView>,
     pub errors: Arc<Vec<UserError>>,
     /// Bumps on every change.
     pub rev: u64,
@@ -166,6 +177,7 @@ impl Default for Snapshot {
             checks_at: 0,
             first_run: false,
             has_tv_session: false,
+            update: Arc::default(),
             errors: Arc::default(),
             rev: 0,
         }
@@ -203,6 +215,28 @@ pub struct AppConfig {
     /// platform's one when `data_dir` is the default, nothing otherwise (a
     /// test's temp data dir must not read the owner's real config).
     pub import_from: Option<PathBuf>,
+    /// The updater's network and process side; `None` = the real ones.
+    pub update: Option<UpdateDeps>,
+}
+
+/// Test seams of the updater (and of the uv download, which shares `http`).
+#[derive(Clone)]
+pub struct UpdateDeps {
+    pub http: Arc<dyn Http>,
+    pub launcher: Arc<dyn Launcher>,
+    /// «This is an installed desk» (the automatic check and the install).
+    pub installed: bool,
+    /// The running version.
+    pub current: String,
+}
+
+impl std::fmt::Debug for UpdateDeps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateDeps")
+            .field("installed", &self.installed)
+            .field("current", &self.current)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Chat snapshots are published at most this often (≤ 30/s, CONTRACTS).
@@ -261,6 +295,7 @@ enum Msg {
     Preflight(Vec<Check>, i64),
     Task(TaskEvent),
     TvLaunched(Result<Launched, LaunchError>),
+    Update(UpdateEvent),
     /// A watcher's report; `gen` names the vault it watched.
     Changed(u64, Changed),
 }
@@ -312,6 +347,9 @@ impl AppHandle {
             }),
             secrets: cfg.secrets,
             exe: cfg.exe,
+            update_deps: cfg.update,
+            updater: None,
+            started_at: Utc::now().timestamp_millis(),
             ops: None,
             status_busy: false,
             status_again: false,
@@ -389,6 +427,11 @@ struct Actor {
     import_from: Option<PathBuf>,
     secrets: Option<Arc<dyn SecretStore>>,
     exe: Option<PathBuf>,
+    update_deps: Option<UpdateDeps>,
+    /// Built with the ops (it needs the data dir).
+    updater: Option<Updater>,
+    /// When this desk started (ms): the first automatic check waits a minute.
+    started_at: i64,
     /// Settings, secrets, tasks, runtime; built at the start of the loop.
     ops: Option<Ops>,
     status_busy: bool,
@@ -424,6 +467,7 @@ impl Actor {
             let due =
                 dirty.then(|| (last_chat_publish + CHAT_FRAME).max(tokio::time::Instant::now()));
             let prewindow = self.prewindow_instant();
+            let update_due = self.update_instant();
             tokio::select! {
                 // Biased: under a flood of driver events the frame still comes.
                 biased;
@@ -431,6 +475,9 @@ impl Actor {
                     self.publish_chats();
                     self.publish_tasks();
                     last_chat_publish = tokio::time::Instant::now();
+                }
+                _ = async { tokio::time::sleep_until(update_due.unwrap_or_else(tokio::time::Instant::now)).await }, if update_due.is_some() => {
+                    self.update_press(Command::CheckUpdate);
                 }
                 _ = async { tokio::time::sleep_until(prewindow.unwrap_or_else(tokio::time::Instant::now)).await }, if prewindow.is_some() => {
                     self.refresh_status();
@@ -453,6 +500,7 @@ impl Actor {
                     Some(Msg::Status(lights)) => self.on_status(lights),
                     Some(Msg::Preflight(checks, at)) => self.on_preflight(checks, at),
                     Some(Msg::Task(ev)) => self.on_task(ev),
+                    Some(Msg::Update(ev)) => self.on_update(ev),
                     Some(Msg::TvLaunched(r)) => {
                         if let Err(e) = r {
                             self.error(UserError::new(e.key()));
@@ -608,7 +656,118 @@ impl Actor {
                 let r = self.ops.as_mut().map(|o| o.finish_wizard(Utc::now()));
                 self.after_ops(r);
             }
+            c @ (Command::CheckUpdate | Command::DownloadUpdate | Command::InstallUpdate) => {
+                self.update_press(c)
+            }
         }
+    }
+
+    // ------------------------------------------------------------ stage 7
+
+    fn start_updater(&mut self, data: &std::path::Path) {
+        let deps = self.update_deps.clone().unwrap_or_else(|| UpdateDeps {
+            http: crate::fetch::default_http(),
+            launcher: Arc::new(upd::ProcessLauncher),
+            installed: upd::installed(paths::exe_dir().as_deref()),
+            current: upd::current_version(),
+        });
+        if let Some(o) = self.ops.as_mut() {
+            // One client for the updater and the uv download.
+            o.http = Arc::clone(&deps.http);
+        }
+        let u = Updater::new(data, deps.current, deps.http, deps.launcher, deps.installed);
+        let view = Arc::new(u.view.clone());
+        self.updater = Some(u);
+        self.shared.publish(|s| s.update = view);
+    }
+
+    fn publish_update(&self) {
+        if let Some(u) = self.updater.as_ref() {
+            let view = Arc::new(u.view.clone());
+            if *self.shared.read(|s| Arc::clone(&s.update)) != *view {
+                self.shared.publish(|s| s.update = view);
+            }
+        }
+    }
+
+    fn update_instant(&self) -> Option<tokio::time::Instant> {
+        let enabled = self.ops.as_ref()?.settings.update_check;
+        let at = self
+            .updater
+            .as_ref()?
+            .next_check(enabled, self.started_at)?;
+        let wait = u64::try_from(at - Utc::now().timestamp_millis()).unwrap_or(0);
+        Some(tokio::time::Instant::now() + Duration::from_millis(wait))
+    }
+
+    fn busy(&self) -> Busy {
+        Busy {
+            chat: self.chats.as_ref().is_some_and(Chats::any_busy),
+            task: self.ops.as_ref().is_some_and(|o| o.tasks.any_running()),
+            review: self
+                .ops
+                .as_ref()
+                .is_some_and(|o| crate::run::review_running(&o.data_dir, Utc::now())),
+        }
+    }
+
+    fn update_press(&mut self, c: Command) {
+        let busy = self.busy();
+        let Some(u) = self.updater.as_mut() else {
+            return;
+        };
+        let step = match c {
+            Command::CheckUpdate => u.press_check(),
+            Command::DownloadUpdate => u.press_download(),
+            Command::InstallUpdate => u.press_install(busy),
+            _ => Step::None,
+        };
+        let (http, weak) = (Arc::clone(&u.http), self.weak.clone());
+        match step {
+            Step::None => {}
+            Step::Check => {
+                let current = u.current().clone();
+                tokio::task::spawn_blocking(move || {
+                    let result = upd::check(http.as_ref(), &current);
+                    let at = Utc::now().timestamp_millis();
+                    if let Some(tx) = weak.upgrade() {
+                        let _ = tx.send(Msg::Update(UpdateEvent::Checked { at, result }));
+                    }
+                });
+            }
+            Step::Download(found) => {
+                let dir = u.dir().to_path_buf();
+                tokio::task::spawn_blocking(move || {
+                    let send = |ev| {
+                        if let Some(tx) = weak.upgrade() {
+                            let _ = tx.send(Msg::Update(ev));
+                        }
+                    };
+                    let r = upd::download(http.as_ref(), &found, &dir, &mut |done, total| {
+                        send(UpdateEvent::Progress {
+                            done,
+                            total: total.unwrap_or(0),
+                        })
+                    });
+                    send(UpdateEvent::Downloaded(r));
+                });
+            }
+            Step::Exit => {
+                tracing::info!("update: the installer runs, the desk ends");
+                let launcher = Arc::clone(&u.launcher);
+                self.publish_update();
+                launcher.exit();
+                return;
+            }
+        }
+        self.publish_update();
+    }
+
+    fn on_update(&mut self, ev: UpdateEvent) {
+        if let Some(u) = self.updater.as_mut() {
+            u.on_event(ev);
+        }
+        self.publish_update();
     }
 
     // ------------------------------------------------------------ stage 6
@@ -637,6 +796,9 @@ impl Actor {
             self.vault = ops.settings_vault();
         }
         self.ops = Some(ops);
+        if let Some(data) = self.ops.as_ref().map(|o| o.data_dir.clone()) {
+            self.start_updater(&data);
+        }
         self.publish_settings();
         if let Some(e) = err {
             self.error(e);
@@ -1034,6 +1196,7 @@ mod tests {
             secrets: Some(Arc::new(crate::secrets::MemoryStore::default())),
             exe: None,
             import_from: None,
+            update: None,
         }
     }
 
@@ -1455,5 +1618,72 @@ mod tests {
         )
         .unwrap();
         wait_until(&app, "b watched", |s| side(s) == Some(HumanSide::Short));
+    }
+
+    #[test]
+    fn update_commands_check_download_and_install_through_the_loop() {
+        use crate::update::tests::{github, FakeLauncher, INSTALLER};
+        use crate::update::UpdateState;
+        let http = Arc::new(crate::fetch::FakeHttp::default());
+        github(&http, "0.3.1", None);
+        let launcher = Arc::new(FakeLauncher::default());
+        let mut cfg = test_cfg(None);
+        let data = cfg.data_dir.clone().unwrap();
+        cfg.update = Some(UpdateDeps {
+            http: Arc::clone(&http) as Arc<dyn Http>,
+            launcher: Arc::clone(&launcher) as Arc<dyn Launcher>,
+            installed: true,
+            current: "0.3.0".into(),
+        });
+        let app = AppHandle::start(cfg).unwrap();
+        let s = wait_until(&app, "the updater", |s| s.update.current == "0.3.0");
+        assert_eq!(s.update.state, UpdateState::Idle);
+        assert_eq!(s.update.checked_at, 0);
+
+        app.send(Command::CheckUpdate);
+        let s = wait_until(&app, "available", |s| {
+            matches!(s.update.state, UpdateState::Available { .. })
+        });
+        assert!(s.update.checked_at > 0);
+        app.send(Command::DownloadUpdate);
+        wait_until(&app, "ready", |s| {
+            s.update.state
+                == UpdateState::Ready {
+                    version: "0.3.1".into(),
+                }
+        });
+        let file = data
+            .join("updates")
+            .join(crate::update::logic::installer_name("0.3.1"));
+        assert_eq!(std::fs::read(&file).unwrap(), INSTALLER);
+
+        // A scheduled review holds its lock: blocked, nothing started.
+        let logs = paths::logs_dir(&data);
+        std::fs::create_dir_all(&logs).unwrap();
+        let lock = logs.join("run.lock");
+        std::fs::write(&lock, format!("1 {}", Utc::now().timestamp())).unwrap();
+        app.send(Command::InstallUpdate);
+        wait_until(&app, "blocked", |s| {
+            matches!(
+                s.update.state,
+                UpdateState::Blocked {
+                    reason: crate::update::UpdateBlock::ReviewRunning,
+                    ..
+                }
+            )
+        });
+        assert!(launcher.launched.lock().unwrap().is_empty());
+        // The review is over: the installer starts, silent, relaunching.
+        std::fs::remove_file(&lock).unwrap();
+        app.send(Command::InstallUpdate);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while launcher.launched.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "installer never launched");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            launcher.launched.lock().unwrap()[0],
+            (file, vec!["/S".to_string(), "/RELAUNCH".to_string()])
+        );
     }
 }

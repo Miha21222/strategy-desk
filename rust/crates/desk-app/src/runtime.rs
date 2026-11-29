@@ -23,8 +23,12 @@ pub enum Mode {
 pub struct RuntimePaths {
     /// The shipped tvmcp payload; `None` = external (dev run or own checkout).
     pub payload_dir: Option<PathBuf>,
-    /// The shipped uv; `None` = `uv` from PATH.
+    /// The uv that provisions; `None` = `uv` from PATH. In an installed desk
+    /// this is the downloaded one (`uv_download`), unless a uv ships beside the exe.
     pub uv_bin: Option<PathBuf>,
+    /// `uv_bin` is the pinned download that `provision_runtime` fetches first
+    /// (stage 7: the installer does not carry uv).
+    pub uv_download: Option<crate::pins::UvPin>,
     /// UV_PROJECT_ENVIRONMENT.
     pub venv_dir: PathBuf,
     /// UV_CACHE_DIR.
@@ -45,6 +49,7 @@ impl RuntimePaths {
         Self {
             payload_dir,
             uv_bin,
+            uv_download: None,
             venv_dir: root.join("venv"),
             cache_dir: root.join("cache"),
             python_install_dir: root.join("python"),
@@ -52,6 +57,17 @@ impl RuntimePaths {
             pycache_dir: root.join("pycache"),
             marker: root.join("provisioned.json"),
         }
+    }
+
+    /// A bundled runtime with no shipped uv provisions with the pinned
+    /// download, kept under `<root>/uv/<version>/`.
+    pub fn with_uv_download(mut self, root: &Path, pin: crate::pins::UvPin) -> Self {
+        if self.payload_dir.is_some() && self.uv_bin.is_none() {
+            self.uv_bin =
+                Some(crate::uv_fetch::uv_dir(root, &pin).join(crate::uv_fetch::exe_name()));
+            self.uv_download = Some(pin);
+        }
+        self
     }
 
     pub fn mode(&self) -> Mode {
@@ -248,11 +264,13 @@ pub fn clear(root: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Where the installer put the payload and uv: next to the exe, under
-/// `resources/` or directly. TODO(stage 7): fixed by the release layout.
+/// Where the installer put the payload: `<install dir>\tvmcp` (the layout of
+/// `rust/packaging/installer.nsi`), or under `resources/` (a hand-made layout). A
+/// `uv.exe` beside them is used as is (offline installs); the installer itself
+/// ships none, and `resolve` then plans the pinned download.
 pub fn find_payload(exe_dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
     let uv_name = if cfg!(windows) { "uv.exe" } else { "uv" };
-    let roots = [exe_dir.join("resources"), exe_dir.to_path_buf()];
+    let roots = [exe_dir.to_path_buf(), exe_dir.join("resources")];
     let payload = roots
         .iter()
         .map(|r| r.join("tvmcp"))
@@ -277,7 +295,11 @@ pub fn resolve(data_root: &Path, exe_dir: Option<&Path>, tvmcp_path: &str) -> Ru
     {
         payload = None;
     }
-    RuntimePaths::under(data_root, payload, uv)
+    let paths = RuntimePaths::under(data_root, payload, uv);
+    match crate::pins::uv() {
+        Some(pin) => paths.with_uv_download(data_root, pin),
+        None => paths,
+    }
 }
 
 #[cfg(test)]
@@ -392,6 +414,37 @@ mod tests {
         clear(&d.path().join("py")).unwrap();
         clear(&d.path().join("py")).unwrap();
         assert!(!d.path().join("py").exists());
+    }
+
+    #[test]
+    fn an_installed_desk_provisions_with_the_downloaded_uv() {
+        let d = tempfile::tempdir().unwrap();
+        let exe_dir = d.path().join("Strategy Desk");
+        std::fs::create_dir_all(exe_dir.join("tvmcp")).unwrap();
+        std::fs::write(exe_dir.join("tvmcp").join("pyproject.toml"), "").unwrap();
+        let root = d.path().join("py");
+        let rt = resolve(&root, Some(&exe_dir), "");
+        assert_eq!(rt.mode(), Mode::Bundled);
+        assert_eq!(rt.payload_dir, Some(exe_dir.join("tvmcp")));
+        let pin = crate::pins::uv().unwrap();
+        assert_eq!(rt.uv_download, Some(pin));
+        let uv = root
+            .join("uv")
+            .join(pin.version)
+            .join(crate::uv_fetch::exe_name());
+        assert_eq!(rt.uv_bin.as_deref(), Some(uv.as_path()));
+        assert_eq!(provision_spec(&rt).unwrap().program, uv);
+
+        // A uv shipped beside the exe wins: nothing to download.
+        let name = crate::uv_fetch::exe_name();
+        std::fs::write(exe_dir.join(name), "").unwrap();
+        let rt = resolve(&root, Some(&exe_dir), "");
+        assert_eq!(rt.uv_download, None);
+        assert_eq!(rt.uv_bin, Some(exe_dir.join(name)));
+
+        // No payload (a dev run): external, uv from PATH, no download.
+        let rt = resolve(&root, Some(d.path()), "");
+        assert_eq!((rt.mode(), rt.uv_download), (Mode::External, None));
     }
 
     #[test]

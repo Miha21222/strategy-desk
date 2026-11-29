@@ -30,9 +30,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
   DESK_E2E_FRESH_VM: "1"
-  # tvmcp, the payload the installer would carry (public repo, pinned commit).
-  TVMCP_REPO: https://github.com/Miha21222/tradingview-mcp
-  TVMCP_REV: a1c1bc1b7ab5519917a0db21a03fff9662e94680
   # Mesa llvmpipe for a VM without OpenGL 3 (pal1000/mesa-dist-win), pinned.
   # Pinned from run 46267524602 (pal1000/mesa-dist-win «latest» on 2026-11-29).
   MESA_VERSION: "26.3.1"
@@ -127,31 +124,28 @@ jobs:
             cargo test --release -p desk-app --test e2e_windows -- --ignored --exact scheduler_3_unregister_leaves_nothing --nocapture
           }
 
-      - name: uv for the payload
-        id: uv
-        continue-on-error: true
-        uses: astral-sh/setup-uv@v6
-
-      - name: provision-runtime (real uv sync of tvmcp)
+      # The installer's layout (rust/packaging/installer.nsi): strategy-desk.exe +
+      # tvmcp\ at the pinned commit, NO uv — provision_runtime downloads the
+      # pinned uv itself (rust/packaging/pins.toml). No uv on PATH either.
+      - name: provision-runtime (pinned uv download + real uv sync of tvmcp)
         working-directory: rust
-        env:
-          UV_OK: ${{ steps.uv.outcome }}
         run: |
           & ../.github/e2e/step.ps1 -Name provision-runtime -Block {
-            if ($env:UV_OK -ne 'success') { throw 'SKIP: astral-sh/setup-uv failed, no uv to stage' }
+            $pin = { param($k) (Select-String -Path packaging/pins.toml -Pattern "^$k\s*=\s*`"(.*)`"").Matches[0].Groups[1].Value }
+            $repo = & $pin 'tvmcp_repo'; $rev = & $pin 'tvmcp_commit'
+            if (Get-Command uv -ErrorAction SilentlyContinue) { "note: a uv is on PATH: $((Get-Command uv).Source)" }
             $stage = Join-Path $env:RUNNER_TEMP 'stage'
             $src = Join-Path $env:RUNNER_TEMP 'tvmcp-src'
             git init -q $src
-            git -C $src fetch -q --depth 1 $env:TVMCP_REPO $env:TVMCP_REV
-            if ($LASTEXITCODE) { throw "SKIP: cannot fetch $env:TVMCP_REPO@$env:TVMCP_REV" }
+            git -C $src fetch -q --depth 1 $repo $rev
+            if ($LASTEXITCODE) { throw "SKIP: cannot fetch $repo@$rev" }
             git -C $src checkout -q FETCH_HEAD
-            # What scripts/stage-tvmcp.mjs puts in the installer.
+            # What scripts/rust/build-installer.ps1 stages as the payload.
             New-Item -ItemType Directory -Force (Join-Path $stage 'tvmcp') | Out-Null
             foreach ($i in 'pyproject.toml', 'uv.lock', 'README.md', 'LICENSE', 'src', 'scripts') {
               Copy-Item -Recurse (Join-Path $src $i) (Join-Path $stage 'tvmcp')
             }
-            Copy-Item (Get-Command uv).Source (Join-Path $stage 'uv.exe')
-            & (Join-Path $stage 'uv.exe') --version
+            "payload: tvmcp @ $rev, no uv.exe"
             $env:DESK_E2E_STAGE = $stage
             $env:DESK_E2E_PY_DATA = Join-Path $env:RUNNER_TEMP 'sdpy'
             cargo test --release -p desk-app --test e2e_windows -- --ignored --exact provision_runtime_builds_the_venv_from_the_payload --nocapture

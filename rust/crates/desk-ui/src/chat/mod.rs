@@ -36,6 +36,8 @@ pub enum Page {
     Settings,
     /// The first-run wizard.
     Wizard,
+    /// «Справка».
+    Help,
 }
 
 /// `DESK_BENCH_AUTOCHAT=1`: one message once the first frame is out, so QA

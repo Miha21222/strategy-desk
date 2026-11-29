@@ -1,14 +1,62 @@
 //! strategy-desk.exe entry point. `strategy-desk run --window eu|us|review` is the
 //! headless path the Task Scheduler uses; no arguments opens the window.
+//!
+//! A release build on Windows is a GUI-subsystem program: no console window
+//! flashes up behind the desk or behind a scheduled run. Its CLI paths
+//! (any argument, or a perf env switch) attach to the parent's console
+//! first, so `--help`, errors and bench lines still reach a terminal; output
+//! redirected into pipes (the bench harness, the QA e2e) is inherited and
+//! left alone.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use std::process::ExitCode;
 use std::time::Instant;
 
 use desk_ui::cli::{self, Cli, USAGE};
 
+/// Attach to the parent's console when a standard handle has nowhere to go
+/// (a GUI-subsystem exe started from a terminal). Handles that are already
+/// pipes or files stay as they are.
+#[cfg(windows)]
+fn attach_console() {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    // SAFETY: two handle queries and one attach; no pointers are passed.
+    unsafe {
+        let missing = |id| {
+            let h = GetStdHandle(id);
+            h.is_null() || h == INVALID_HANDLE_VALUE
+        };
+        if missing(STD_OUTPUT_HANDLE) || missing(STD_ERROR_HANDLE) {
+            // No parent console (started from Explorer): nothing to attach, fine.
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+/// Elsewhere the console is always there.
+#[cfg(not(windows))]
+fn attach_console() {}
+
+/// The paths that talk to a terminal: any argument, or a perf switch that
+/// prints (`DESK_STARTUP_TRACE`, `DESK_FRAME_STATS`).
+fn wants_console() -> bool {
+    std::env::args_os().len() > 1
+        || ["DESK_STARTUP_TRACE", "DESK_FRAME_STATS"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some_and(|v| v == "1"))
+}
+
 fn main() -> ExitCode {
     // First thing: the clock `--bench-first-frame` measures from.
     let started = Instant::now();
+    // Before anything can print.
+    if wants_console() {
+        attach_console();
+    }
     desk_ui::perf::trace::init(started);
     desk_ui::perf::trace::mark("main");
 

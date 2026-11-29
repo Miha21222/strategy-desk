@@ -130,6 +130,9 @@ pub enum Plan {
         cwd: PathBuf,
         stdin: bool,
         after: After,
+        /// Done first, in-process, its lines in the same output: the pinned
+        /// uv download of an installed desk (`provision_runtime` only).
+        fetch: Option<Box<FetchUv>>,
     },
     /// Laid down in-process, file by file (the vault template).
     VaultCreate { target: PathBuf },
@@ -169,6 +172,25 @@ impl Plan {
                 target.display()
             ),
         }
+    }
+}
+
+/// Download the pinned uv into `dir` before the spawn (see `uv_fetch`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchUv {
+    pub pin: crate::pins::UvPin,
+    pub dir: PathBuf,
+}
+
+impl FetchUv {
+    fn shown(&self) -> String {
+        format!(
+            "download uv {} <- {} (sha256 {}) -> \"{}\"",
+            self.pin.version,
+            self.pin.url,
+            self.pin.sha256,
+            self.dir.display()
+        )
     }
 }
 
@@ -218,6 +240,7 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
                 cwd,
                 stdin: false,
                 after: After::Nothing,
+                fetch: None,
             })
         }
         TaskId::ClaudeLogin => {
@@ -233,17 +256,30 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
                 cwd,
                 stdin: true,
                 after: After::Nothing,
+                fetch: None,
             })
         }
         TaskId::ProvisionRuntime => {
             let spec = provision_spec(c.runtime).ok_or("task.refused.no_payload")?;
+            let fetch = match (c.runtime.uv_download, c.runtime.uv_bin.as_deref()) {
+                (Some(pin), Some(bin)) => Some(Box::new(FetchUv {
+                    pin,
+                    dir: bin.parent().map(Path::to_path_buf).unwrap_or_default(),
+                })),
+                _ => None,
+            };
+            let shown = match &fetch {
+                Some(f) => format!("{}\n{}", f.shown(), spec.display()),
+                None => spec.display(),
+            };
             Ok(Plan::Spawn {
-                shown: spec.display(),
+                shown,
                 spec,
                 env: runtime_env(c.runtime),
                 cwd,
                 stdin: false,
                 after: After::WriteMarker,
+                fetch,
             })
         }
         TaskId::VaultCreate => {
@@ -283,6 +319,7 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
                 cwd,
                 stdin: false,
                 after: After::SessionVerified,
+                fetch: None,
             })
         }
         TaskId::SchedulerRegister | TaskId::SchedulerUnregister => {
@@ -312,6 +349,7 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
                 cwd,
                 stdin: false,
                 after,
+                fetch: None,
             })
         }
     }
@@ -361,6 +399,7 @@ pub fn start(
     id: TaskId,
     plan: Plan,
     template: Vec<crate::vault_template::Entry<'static>>,
+    http: Arc<dyn crate::fetch::Http>,
     forward: Forward,
 ) -> Running {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -401,9 +440,35 @@ pub fn start(
             env,
             cwd,
             stdin,
+            fetch,
             ..
         } => {
-            tokio::spawn(supervise(id, spec, env, cwd, stdin, rx, forward));
+            tokio::spawn(async move {
+                if let Some(f) = fetch {
+                    let fwd = Arc::clone(&forward);
+                    let res = tokio::task::spawn_blocking(move || {
+                        crate::uv_fetch::ensure_uv(http.as_ref(), &f.pin, &f.dir, &mut |l| {
+                            fwd(TaskEvent::Line(id, l))
+                        })
+                    })
+                    .await;
+                    let err = match res {
+                        Ok(Ok(_)) => None,
+                        Ok(Err(e)) => Some((e.key(), e.to_string())),
+                        Err(e) => Some(("task.error.failed", e.to_string())),
+                    };
+                    if let Some((key, detail)) = err {
+                        forward(TaskEvent::End {
+                            id,
+                            ok: false,
+                            key,
+                            detail,
+                        });
+                        return;
+                    }
+                }
+                supervise(id, spec, env, cwd, stdin, rx, forward).await;
+            });
         }
     }
     Running { ctl: tx }
@@ -644,6 +709,57 @@ mod tests {
     }
 
     #[test]
+    fn an_installed_desk_downloads_the_pinned_uv_before_uv_sync() {
+        let s = Settings::default();
+        let pin = crate::pins::uv().unwrap();
+        let root = Path::new("/d/py");
+        let rt =
+            RuntimePaths::under(root, Some("/app/tvmcp".into()), None).with_uv_download(root, pin);
+        let p = plan(
+            TaskId::ProvisionRuntime,
+            &ctx(&s, &rt, Path::new("/d"), Platform::Windows),
+        )
+        .unwrap();
+        let Plan::Spawn {
+            spec,
+            shown,
+            fetch,
+            after,
+            ..
+        } = p
+        else {
+            panic!("{p:?}")
+        };
+        let f = fetch.expect("the download step");
+        assert_eq!(f.pin, pin);
+        assert_eq!(f.dir, root.join("uv").join(pin.version));
+        assert_eq!(spec.program, f.dir.join(crate::uv_fetch::exe_name()));
+        assert_eq!(after, After::WriteMarker);
+        // Both steps are shown before anything runs: the URL and the hash first.
+        let lines: Vec<&str> = shown.lines().collect();
+        assert!(
+            lines[0].starts_with(&format!("download uv {} <- {}", pin.version, pin.url)),
+            "{shown}"
+        );
+        assert!(lines[0].contains(pin.sha256));
+        assert!(lines[1].contains("sync --frozen"), "{shown}");
+
+        // A uv shipped beside the exe (or uv from PATH): no download step.
+        let shipped =
+            RuntimePaths::under(root, Some("/app/tvmcp".into()), Some("/app/uv.exe".into()))
+                .with_uv_download(root, pin);
+        match plan(
+            TaskId::ProvisionRuntime,
+            &ctx(&s, &shipped, Path::new("/d"), Platform::Windows),
+        )
+        .unwrap()
+        {
+            Plan::Spawn { fetch, .. } => assert_eq!(fetch, None),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn the_view_caps_lines() {
         let mut v = TasksView::default();
         v.start(TaskId::ProvisionRuntime, "uv sync".into());
@@ -687,12 +803,14 @@ mod tests {
             cwd: data.path().to_path_buf(),
             stdin: true,
             after: After::Nothing,
+            fetch: None,
         };
         let (tx, mut rx) = mpsc::unbounded_channel();
         let running = start(
             TaskId::ClaudeLogin,
             plan,
             Vec::new(),
+            Arc::new(crate::fetch::FakeHttp::default()),
             Arc::new(move |e| {
                 let _ = tx.send(e);
             }),
@@ -742,8 +860,15 @@ mod tests {
             cwd: data.path().to_path_buf(),
             stdin: false,
             after: After::Nothing,
+            fetch: None,
         };
-        let _r = start(TaskId::ClaudeInstall, missing, Vec::new(), Arc::clone(&fwd));
+        let _r = start(
+            TaskId::ClaudeInstall,
+            missing,
+            Vec::new(),
+            Arc::new(crate::fetch::FakeHttp::default()),
+            Arc::clone(&fwd),
+        );
         let end = tokio::time::timeout(Duration::from_secs(20), rx.recv())
             .await
             .unwrap()
@@ -777,8 +902,15 @@ mod tests {
             cwd: data.path().to_path_buf(),
             stdin: false,
             after: After::Nothing,
+            fetch: None,
         };
-        let r = start(TaskId::ProvisionRuntime, hang, Vec::new(), fwd);
+        let r = start(
+            TaskId::ProvisionRuntime,
+            hang,
+            Vec::new(),
+            Arc::new(crate::fetch::FakeHttp::default()),
+            fwd,
+        );
         r.kill();
         loop {
             match tokio::time::timeout(Duration::from_secs(20), rx.recv())

@@ -11,7 +11,8 @@
 //! schedule.
 //!
 //! Inputs: `DESK_E2E_EXE` = the built `strategy-desk.exe` the jobs point at;
-//! `DESK_E2E_STAGE` = a folder with `tvmcp/` + `uv.exe` (provision only).
+//! `DESK_E2E_STAGE` = the installer's layout: a folder with `tvmcp/` and no
+//! uv (provision only; the task downloads the pinned uv, as on a trader's PC).
 #![cfg(windows)]
 
 use std::collections::BTreeSet;
@@ -167,7 +168,9 @@ fn run_task(id: TaskId, exe: Option<&Path>, data: &Path, runtime: &RuntimePaths)
             }
         })
     };
-    let _running = rt.block_on(async { tasks::start(id, plan, Vec::new(), fwd) });
+    let _running = rt.block_on(async {
+        tasks::start(id, plan, Vec::new(), desk_app::fetch::default_http(), fwd)
+    });
     let (ok, why) = rx
         .recv_timeout(tasks::timeout(id) + Duration::from_secs(60))
         .expect("the task ends");
@@ -379,17 +382,23 @@ fn scheduler_3_unregister_leaves_nothing() {
 fn provision_runtime_builds_the_venv_from_the_payload() {
     gate();
     let stage = PathBuf::from(
-        std::env::var("DESK_E2E_STAGE").expect("DESK_E2E_STAGE = folder with tvmcp/ + uv.exe"),
+        std::env::var("DESK_E2E_STAGE").expect("DESK_E2E_STAGE = folder with tvmcp/, no uv"),
     );
     let data = PathBuf::from(
         std::env::var("DESK_E2E_PY_DATA").expect("DESK_E2E_PY_DATA = a short data dir"),
     );
     let rt = runtime::resolve(&desk_app::paths::runtime_root(&data), Some(&stage), "");
     assert_eq!(rt.mode(), runtime::Mode::Bundled, "{rt:?}");
+    let pin = rt
+        .uv_download
+        .expect("the installer ships no uv: the task downloads the pinned one");
+    let uv = rt.uv_bin.clone().unwrap();
+    assert!(!uv.exists(), "a fresh user has no uv yet: {}", uv.display());
     let before = runtime::fact(&rt, Platform::Windows);
     assert!(before.payload_ok && !before.provisioned, "{before:?}");
     let t0 = Instant::now();
     run_task(TaskId::ProvisionRuntime, None, &data, &rt);
+    assert!(uv.is_file(), "the pinned uv {} was downloaded", pin.version);
     // After::WriteMarker is the app's part of a clean finish.
     runtime::write_marker(&rt, &rt.uv_bin.clone().unwrap().to_string_lossy(), 0).unwrap();
     let after = runtime::fact(&rt, Platform::Windows);
@@ -418,7 +427,8 @@ fn provision_runtime_builds_the_venv_from_the_payload() {
         String::from_utf8_lossy(&out.stderr)
     );
     println!(
-        "PASS provision-runtime: uv sync --frozen, Python {version}, in {:.0} s, {} -> {}",
+        "PASS provision-runtime: pinned uv {} downloaded, uv sync --frozen, Python {version}, in {:.0} s, {} -> {}",
+        pin.version,
         t0.elapsed().as_secs_f64(),
         python.display(),
         said.trim()
