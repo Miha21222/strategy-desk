@@ -404,6 +404,23 @@ uv 0.13.10 скачан, Python 3.13, `pandas 3.0.5 tvmcp ok`).
 | U | текст: «Европа открывается — как ты видишь день?»; если «Твой взгляд» уже дан — напоминания нет | строка, условие | |
 | W | уведомление Windows приходит, клик открывает окно на нужном окне дня | живой день | ПК |
 
+### №25. Журнал работы (новое, 29.11; CONTRACTS «Журнал работы»)
+
+| Ур. | Случай | Критерий | ПК |
+| --- | --- | --- | --- |
+| U | имя `<app\|run-eu\|run-us\|run-review>-YYYY-MM-DD_HH-MM-SS-<pid>.jsonl` туда и обратно; `run-<D>-<w>.log`, `run.lock`, чужие префиксы и битые даты журналом не считаются | `journal::files` | |
+| U | хранение: старше 30 дней — удалить, затем самые старые сверх 150 МБ; текущий файл и чужие логи не трогаются никогда | `journal::files` | |
+| U | прошлая сессия того же вида: `ended_cleanly`, `last_event_ts`, `last_msg` по хвосту файла (оборванная последняя строка не мешает); живой процесс = `still_running`, не авария | `journal::files` | |
+| U | редактор: известные значения (и их JSON-форма) → `***` в любом месте строки; `TV_SESSIONID=` / `sessionid=` в тексте; поля с «секретным» именем; `session_id`, `*_tokens`, `has_*`, `code` не трогаются | `journal::redact`, `journal::line` | |
+| U | строка — один JSON-объект, первыми `ts` (местное время со смещением), `lvl`, `target`, `msg`; поле с тем же именем → `f_<имя>`; длинное поле обрезано; `?vec` пишется списком | `journal::line` | |
+| U | уровень: Normal без debug, Detailed — debug только крейтов `desk_*`, переключается на ходу (`set_level`); `settings.journal_detailed` по умолчанию `true`, мусор → `true` | `journal::tests`, `desk-core settings` | |
+| U | сессия целиком в одном процессе: `session_start` … `session_end{reason, uptime_s}`, второй `end` ничего не пишет, следующая сессия видит прошлую чистой; без `session_end` → `previous_session_unclean` (warn) | `journal::tests` | |
+| I | окно (фон): `AppHandle` с глобальным журналом, `SetTvSession(фейк)`, `SaveSettings` (имена изменённых ключей), `OpenDay`, ход чата с fake-claude, который печатает cookie в stderr: в файле команды с исходом и длительностью, `chat: turn_start/turn_end` (токены, стоимость, инструменты), `claude: stderr` с `***`; ни cookie, ни текста сообщения | `desk-app/tests/journal_app.rs` | |
+| B | `strategy-desk run --window eu --date …` в `DESK_DATA_DIR` с `DESK_TEST_SECRETS=file`: один `run-eu-*.jsonl`, `session_start` первой, `session_end{reason:"exit 0"}` последней, все шаги run, фейкового sessionid нет; второй запуск видит первый чистым; `run-<D>-eu.log` по-прежнему пишется | `desk-ui/tests/journal_exe.rs` | |
+| B | неудачный run (нет vault): ошибка уровня ERROR с контекстом, `session_end{reason:"exit 1"}`; Claude-скрипт, печатающий cookie в stderr и в ответе (unix): в журнале только `***` | `desk-ui/tests/journal_exe.rs` | |
+| W | авария/убитый процесс/выключение питания на Windows: следующий запуск пишет `previous_session_unclean`; панику release-сборки (`panic = "abort"`) видно строкой `panic` с местом | живой ПК | ПК |
+| W | `DESK_STARTUP_TRACE=1`: init журнала < 5 мс на старте окна (UI) и `run` | `trace: journal` | ПК |
+
 ---
 
 ## 2. Сценарии дня
@@ -641,15 +658,15 @@ uv 0.13.10 скачан, Python 3.13, `pandas 3.0.5 tvmcp ok`).
 
 | Уровень | Случаев | Из них на ПК |
 | --- | --- | --- |
-| U — юнит | 46 | 0 |
+| U — юнит | 53 | 0 |
 | G — golden | 31 | 0 |
-| I — интеграция | 54 | 0 |
+| I — интеграция | 55 | 0 |
 | S — снимок UI | 26 | 0 |
-| B — уровень exe | 5 | 0 |
+| B — уровень exe | 7 | 0 |
 | E — e2e | 6 | 1 |
 | V — чистая ВМ Windows | 3 | 0 |
-| W — вручную на Windows | 18 | 18 |
-| **Всего** | **189** | **19** |
+| W — вручную на Windows | 20 | 20 |
+| **Всего** | **201** | **21** |
 
 Плюс 6 сценариев дня (раздел 2), 16 строк таблицы «Сначала человек» (раздел 4) и 36 причуд TS (раздел 7: Q1–Q25, чат C1–C6, мастер и настройки S1–S5), плюс чек-лист владельца для этапа 6 на Windows (10 пунктов).
 

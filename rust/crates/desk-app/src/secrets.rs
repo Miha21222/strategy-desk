@@ -227,13 +227,22 @@ impl SecretStore for FileStore {
 }
 
 /// The sessionid, trimmed; `None` when absent or unreadable.
+///
+/// Every value read is registered with the journal's redactor first, so it
+/// can never reach a journal line, whatever logs it later.
 pub fn tv_session(store: &dyn SecretStore) -> Option<String> {
-    store
-        .get(TV_SESSION)
-        .ok()
-        .flatten()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let v = match store.get(TV_SESSION) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(store = ?store, error = %e, "secrets: cannot read the sessionid");
+            None
+        }
+    };
+    let v = v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(s) = v.as_deref() {
+        crate::journal::set_secrets(&[s]);
+    }
+    v
 }
 
 pub fn has_tv_session(store: &dyn SecretStore) -> bool {
@@ -243,6 +252,7 @@ pub fn has_tv_session(store: &dyn SecretStore) -> bool {
 /// Store a pasted sessionid after the shape check of `macro_env`.
 pub fn set_tv_session(store: &dyn SecretStore, value: &str) -> Result<(), SecretError> {
     let v = value.trim();
+    crate::journal::set_secrets(&[v]);
     if !crate::macro_env::looks_like_session_id(v) {
         return Err(SecretError("not a sessionid".into()));
     }

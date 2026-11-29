@@ -39,6 +39,8 @@ pub struct Ops {
     pub runtime: RuntimePaths,
     pub tasks: TasksView,
     running: HashMap<TaskId, (tasks::Running, After)>,
+    /// When each running task started (the journal's durations).
+    started: HashMap<TaskId, std::time::Instant>,
     /// The tasks view changed since it was last published.
     pub tasks_dirty: bool,
     exe: Option<PathBuf>,
@@ -58,11 +60,35 @@ impl Ops {
         launch: ClaudeLaunch,
     ) -> (Self, Option<UserError>) {
         let store = SettingsStore::new(&data_dir);
-        let (settings, _origin, err) = store.load(import_from.as_deref(), default_vault.as_deref());
+        let (settings, origin, err) = store.load(import_from.as_deref(), default_vault.as_deref());
+        crate::journal::set_level(crate::journal::JournalLevel::from_detailed(
+            settings.journal_detailed,
+        ));
         let runtime = runtime::resolve(
             &paths::runtime_root(&data_dir),
             paths::exe_dir().as_deref(),
             &settings.tvmcp_path,
+        );
+        tracing::info!(
+            origin = ?origin,
+            vault = settings.vault.as_deref().unwrap_or(""),
+            import_from = ?import_from,
+            error = ?err.as_ref().map(ToString::to_string),
+            "settings: loaded"
+        );
+        tracing::info!(
+            payload = ?runtime.payload_dir,
+            uv = ?runtime.uv_bin,
+            tvmcp_path = %settings.tvmcp_path,
+            "runtime: resolved"
+        );
+        if let Some(e) = &err {
+            tracing::error!(error = %e, "settings: unreadable, defaults used");
+        }
+        tracing::info!(
+            store = ?secrets,
+            has_tv_session = secrets::has_tv_session(secrets.as_ref()),
+            "secrets: store"
         );
         let ops = Self {
             data_dir,
@@ -72,6 +98,7 @@ impl Ops {
             runtime,
             tasks: TasksView::default(),
             running: HashMap::new(),
+            started: HashMap::new(),
             tasks_dirty: false,
             exe,
             launch,
@@ -111,9 +138,17 @@ impl Ops {
     }
 
     pub fn save_settings(&mut self, next: Settings) -> Result<(), UserError> {
-        self.store
-            .save(&next)
-            .map_err(|e| UserError::new(keys::SETTINGS_WRITE).var("detail", e.to_string()))?;
+        let changed = changed_keys(&self.settings, &next);
+        self.store.save(&next).map_err(|e| {
+            tracing::error!(error = %e, changed = ?changed, "settings: cannot save");
+            UserError::new(keys::SETTINGS_WRITE).var("detail", e.to_string())
+        })?;
+        tracing::info!(changed = ?changed, "settings: saved");
+        if next.journal_detailed != self.settings.journal_detailed {
+            crate::journal::set_level(crate::journal::JournalLevel::from_detailed(
+                next.journal_detailed,
+            ));
+        }
         if next.tvmcp_path != self.settings.tvmcp_path {
             self.runtime = runtime::resolve(
                 &paths::runtime_root(&self.data_dir),
@@ -201,8 +236,12 @@ impl Ops {
         if self.tasks.any_running() {
             return Err(UserError::new(keys::RUNTIME_BUSY));
         }
-        runtime::clear(&paths::runtime_root(&self.data_dir))
-            .map_err(|e| UserError::new(keys::RUNTIME_CLEAR).var("detail", e.to_string()))
+        let r = runtime::clear(&paths::runtime_root(&self.data_dir))
+            .map_err(|e| UserError::new(keys::RUNTIME_CLEAR).var("detail", e.to_string()));
+        if r.is_ok() {
+            tracing::info!("runtime: cleared");
+        }
+        r
     }
 
     /// Start a task by id. A refusal ends it at once with its key, so the UI
@@ -228,6 +267,7 @@ impl Ops {
         self.tasks_dirty = true;
         match tasks::plan(id, &ctx) {
             Err(key) => {
+                tracing::warn!(task = id.as_str(), key, "task: refused");
                 self.tasks.start(id, String::new());
                 self.tasks.end(id, false, key, "");
             }
@@ -236,6 +276,9 @@ impl Ops {
                     tasks::Plan::Spawn { after, .. } => *after,
                     tasks::Plan::VaultCreate { .. } => After::Nothing,
                 };
+                // `shown` never carries a secret (tasks.rs); the redactor is the net.
+                tracing::info!(task = id.as_str(), command = %plan.shown(), "task: start");
+                self.started.insert(id, std::time::Instant::now());
                 self.tasks.start(id, plan.shown());
                 let running = tasks::start(id, plan, template, Arc::clone(&self.http), forward);
                 self.running.insert(id, (running, after));
@@ -264,6 +307,7 @@ impl Ops {
         self.tasks_dirty = true;
         match ev {
             TaskEvent::Line(id, l) => {
+                tracing::debug!(task = id.as_str(), line = %l, "task: output");
                 self.tasks.line(id, &l);
                 Ok(false)
             }
@@ -283,6 +327,24 @@ impl Ops {
                         detail = e.vars.first().map(|v| v.1.clone()).unwrap_or_default();
                         res = Err(e);
                     }
+                }
+                let ms = self
+                    .started
+                    .remove(&id)
+                    .map_or(0, |t| t.elapsed().as_millis() as u64);
+                if ok {
+                    tracing::info!(task = id.as_str(), ms, after = ?after, "task: finished");
+                } else {
+                    let tail: Vec<String> = self
+                        .tasks
+                        .get(id)
+                        .map(|t| {
+                            let skip = t.lines.len().saturating_sub(40);
+                            t.lines.iter().skip(skip).cloned().collect()
+                        })
+                        .unwrap_or_default();
+                    tracing::error!(task = id.as_str(), ms, key, detail = %detail, "task: failed");
+                    tracing::warn!(task = id.as_str(), last_lines = ?tail, "task: last output lines");
                 }
                 self.tasks.end(id, ok, key, &detail);
                 res
@@ -305,11 +367,43 @@ impl Ops {
                 );
             }
             After::SessionVerified => s.tv_session_verified_at = Some(now),
-            After::ScheduleOn => s.schedule.enabled = true,
-            After::ScheduleOff => s.schedule.enabled = false,
+            After::ScheduleOn => {
+                tracing::info!(runs = ?planned_runs(now.date_naive(), &s).len(), "scheduler: registered");
+                s.schedule.enabled = true
+            }
+            After::ScheduleOff => {
+                tracing::info!("scheduler: unregistered");
+                s.schedule.enabled = false
+            }
         }
         self.save_settings(s)
     }
+}
+
+/// Top-level settings keys whose values differ (`schedule.*` one level down).
+/// Values are not logged: the list says what the owner touched.
+pub fn changed_keys(old: &Settings, new: &Settings) -> Vec<String> {
+    let (Ok(serde_json::Value::Object(a)), Ok(serde_json::Value::Object(b))) =
+        (serde_json::to_value(old), serde_json::to_value(new))
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (k, v) in &b {
+        match (a.get(k), v) {
+            (Some(serde_json::Value::Object(x)), serde_json::Value::Object(y)) => {
+                for (k2, v2) in y {
+                    if x.get(k2) != Some(v2) {
+                        out.push(format!("{k}.{k2}"));
+                    }
+                }
+            }
+            (old, v) if old != Some(v) => out.push(k.clone()),
+            _ => {}
+        }
+    }
+    out.sort();
+    out
 }
 
 /// When the lights should next refresh by themselves: 5 minutes before the
@@ -348,6 +442,20 @@ mod tests {
             ClaudeLaunch::default(),
         )
         .0
+    }
+
+    #[test]
+    fn changed_settings_keys_name_what_moved() {
+        let a = Settings::default();
+        let mut b = a.clone();
+        assert!(changed_keys(&a, &b).is_empty());
+        b.theme = desk_core::settings::Theme::Dark;
+        b.schedule.enabled = true;
+        b.journal_detailed = false;
+        assert_eq!(
+            changed_keys(&a, &b),
+            ["journal_detailed", "schedule.enabled", "theme"]
+        );
     }
 
     #[test]
