@@ -168,9 +168,13 @@ pub fn run(a: RunArgs<'_>) -> i32 {
         eprintln!("strategy-desk run: no data folder on this system");
         return 1;
     };
+    // The Electron import and Documents\Strategy Desk only for the real data
+    // dir (the rule AppConfig keeps too): a test's temp data dir must never
+    // pick up the owner's real config or vault.
+    let real = a.data_dir.is_none();
     let (settings, _, settings_err) = SettingsStore::new(&data).load(
-        paths::electron_config().as_deref(),
-        paths::default_vault().as_deref(),
+        real.then(paths::electron_config).flatten().as_deref(),
+        real.then(paths::default_vault).flatten().as_deref(),
     );
     let today = a.now.with_timezone(&chrono_tz::Europe::Kyiv).date_naive();
     let date = a.date.unwrap_or(today);
@@ -214,6 +218,8 @@ pub fn run(a: RunArgs<'_>) -> i32 {
         &settings.tvmcp_path,
     );
     let python = tools_python(&rt, &settings.tvmcp_path, Platform::host()).filter(|p| p.is_file());
+    // Which store (Debug carries no value): a test store shows up in the log.
+    log.line(&format!("secrets: {:?}", a.secrets));
     let session = tv_session(a.secrets);
     // A review without TradingView data is not a review (TEST_PLAN №18 I).
     if session.is_none() {
