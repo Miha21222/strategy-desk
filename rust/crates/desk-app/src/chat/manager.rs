@@ -54,6 +54,86 @@ struct Live {
     last_text: String,
     /// The CLI said the resumed conversation is gone: retry after its Done.
     retry: bool,
+    /// The turn in flight, for the journal.
+    turn: Option<Turn>,
+}
+
+/// What the journal says about one turn: sizes, tools and time, never text.
+struct Turn {
+    started: std::time::Instant,
+    text_chars: usize,
+    open_tools: HashMap<String, (String, std::time::Instant)>,
+    /// (name, ms, ok)
+    tools: Vec<(String, u64, bool)>,
+    usage: Option<(u64, u64, Option<f64>)>,
+    errors: Vec<String>,
+}
+
+impl Turn {
+    fn new() -> Self {
+        Self {
+            started: std::time::Instant::now(),
+            text_chars: 0,
+            open_tools: HashMap::new(),
+            tools: Vec::new(),
+            usage: None,
+            errors: Vec::new(),
+        }
+    }
+
+    /// Fold one event; the turn's end is logged by the caller.
+    fn see(&mut self, chat: &str, ev: &DriverEvent) {
+        match ev {
+            DriverEvent::TextDelta { text } => self.text_chars += text.chars().count(),
+            DriverEvent::ToolCall { id, name, .. } => {
+                tracing::debug!(chat, tool = %name, "chat: tool call");
+                self.open_tools
+                    .insert(id.clone(), (name.clone(), std::time::Instant::now()));
+            }
+            DriverEvent::ToolResult { id, ok } => {
+                if let Some((name, t)) = self.open_tools.remove(id) {
+                    let ms = t.elapsed().as_millis() as u64;
+                    tracing::debug!(chat, tool = %name, ms, ok = *ok, "chat: tool result");
+                    self.tools.push((name, ms, *ok));
+                }
+            }
+            DriverEvent::Usage {
+                input,
+                output,
+                cost_usd,
+            } => self.usage = Some((*input, *output, *cost_usd)),
+            DriverEvent::Error { key, .. } => self.errors.push(key.clone()),
+            _ => {}
+        }
+    }
+
+    fn end(self, chat: &str, stop: crate::claude::StopReason) {
+        let ms = self.started.elapsed().as_millis() as u64;
+        let (input, output, cost) = self.usage.unwrap_or((0, 0, None));
+        let tools: Vec<String> = self
+            .tools
+            .iter()
+            .map(|(n, ms, ok)| format!("{n} {ms}ms{}", if *ok { "" } else { " FAILED" }))
+            .chain(
+                self.open_tools
+                    .values()
+                    .map(|(n, _)| format!("{n} unanswered")),
+            )
+            .collect();
+        tracing::info!(
+            chat,
+            ms,
+            stop = ?stop,
+            input_tokens = input,
+            output_tokens = output,
+            cost_usd = cost.unwrap_or(0.0),
+            text_chars = self.text_chars,
+            tool_calls = self.tools.len() + self.open_tools.len(),
+            tools = ?tools,
+            errors = ?self.errors,
+            "chat: turn_end"
+        );
+    }
 }
 
 pub struct Chats {
@@ -88,7 +168,7 @@ async fn writer(store: ChatStore, mut rx: mpsc::UnboundedReceiver<WriteOp>, forw
             Err(e) => Some(e.to_string()),
         };
         if let Some(detail) = err {
-            tracing::warn!(%detail, "chats: write failed");
+            tracing::error!(%detail, "chats: write failed");
             forward(ChatMsg::StoreFailed { detail });
         }
     }
@@ -336,6 +416,7 @@ impl Chats {
             ChatCommand::Stop { chat_id } => {
                 if self.meta(&chat_id).is_some_and(|m| m.busy) {
                     if let Some(live) = self.sessions.get(&chat_id) {
+                        tracing::info!(chat = %chat_id, "chat: stop requested (interrupt, kill after the grace)");
                         let _ = live.session.stop();
                     }
                 }
@@ -354,6 +435,7 @@ impl Chats {
                     return Err(UserError::new(keys::UNKNOWN_CHAT));
                 }
                 if let Some(live) = self.sessions.remove(&chat_id) {
+                    tracing::info!(chat = %chat_id, "chat: process shut down (chat deleted)");
                     live.session.shutdown();
                 }
                 self.metas.retain(|m| m.id != chat_id);
@@ -371,6 +453,7 @@ impl Chats {
     }
 
     fn notice(&mut self, id: &str, key: &str, vars: Vec<(String, String)>) {
+        tracing::error!(chat = id, key, vars = ?vars, "chat: notice in the chat");
         if let Some(t) = self.transcripts.get_mut(id) {
             Arc::make_mut(t).notice(key, vars);
         }
@@ -424,14 +507,23 @@ impl Chats {
             }
             if let Some(l) = self.sessions.get_mut(id) {
                 l.last_text = text.to_string();
+                l.turn = Some(Turn::new());
             }
             let sent = self.sessions.get(id).map(|l| l.session.send(text));
             match sent {
                 Some(Ok(())) => {
+                    tracing::info!(
+                        chat = id,
+                        kind = ?self.meta(id).map(|m| m.kind),
+                        text_len = text.chars().count(),
+                        resumed = self.sessions.get(id).is_some_and(|l| l.resumed),
+                        "chat: turn_start"
+                    );
                     self.persist(id);
                     return Ok(());
                 }
                 _ => {
+                    tracing::warn!(chat = id, "chat: the process was gone, starting a new one");
                     self.sessions.remove(id);
                 }
             }
@@ -461,7 +553,26 @@ impl Chats {
             meta.session_id.as_deref(),
             &self.launch,
         );
+        let argv = [cfg.program_args.clone(), cfg.args()].concat();
+        let model = argv
+            .iter()
+            .position(|a| a == "--model")
+            .and_then(|i| argv.get(i + 1))
+            .cloned()
+            .unwrap_or_else(|| "default".into());
+        tracing::info!(
+            chat = id,
+            kind = ?meta.kind,
+            program = %cfg.program.display(),
+            argv = ?crate::journal::argv_for_log(&argv),
+            cwd = %cfg.cwd.display(),
+            env_keys = ?cfg.env.keys().collect::<Vec<_>>(),
+            model = %model,
+            resumed,
+            "chat: spawning claude"
+        );
         let (session, mut rx) = ClaudeSession::spawn(&cfg).map_err(|e| {
+            tracing::error!(chat = id, program = %cfg.program.display(), error = %e, "chat: cannot start claude");
             let key = if e.kind() == std::io::ErrorKind::NotFound {
                 keys::NO_CLAUDE
             } else {
@@ -469,6 +580,7 @@ impl Chats {
             };
             (key, vec![("detail".to_string(), e.to_string())])
         })?;
+        tracing::info!(chat = id, pid = ?session.pid(), "chat: claude started");
         self.gen += 1;
         let (gen, chat, forward) = (self.gen, id.to_string(), Arc::clone(&self.forward));
         tokio::spawn(async move {
@@ -489,6 +601,7 @@ impl Chats {
                 resumed,
                 last_text: String::new(),
                 retry: false,
+                turn: None,
             },
         );
         Ok(())
@@ -512,8 +625,26 @@ impl Chats {
                 // C3 (TEST_PLAN): the resumed conversation is gone on the CLI's
                 // side. Forget the id and run the same turn once more without
                 // --resume, instead of showing the error and failing again.
+                match &ev {
+                    DriverEvent::SessionStarted { session_id } => {
+                        tracing::info!(chat = %chat, session_id = %session_id, "chat: claude session");
+                    }
+                    DriverEvent::Error { key, detail } => {
+                        tracing::error!(chat = %chat, key = %key, detail = %detail, "chat: driver error");
+                    }
+                    _ => {}
+                }
+                if let Some(t) = live.turn.as_mut() {
+                    t.see(&chat, &ev);
+                }
+                if let DriverEvent::Done { stop } = &ev {
+                    if let Some(t) = live.turn.take() {
+                        t.end(&chat, *stop);
+                    }
+                }
                 let resume_gone = matches!(&ev, DriverEvent::Error { key, .. } if key == driver_keys::RESUME_MISSING);
                 if resume_gone && live.resumed && !live.retry {
+                    tracing::warn!(chat = %chat, "chat: resumed conversation is gone, retrying once without --resume");
                     live.retry = true;
                     if let Some(m) = self.metas.iter_mut().find(|m| m.id == chat) {
                         m.session_id = None;
@@ -542,6 +673,7 @@ impl Chats {
                 }
             }
             ChatMsg::Closed { chat, gen } => {
+                tracing::info!(chat = %chat, gen, "chat: claude process gone");
                 if self.sessions.get(&chat).map(|l| l.gen) == Some(gen) {
                     self.sessions.remove(&chat);
                 }
@@ -573,6 +705,7 @@ impl Chats {
             return;
         }
         let sent = self.sessions.get_mut(id).map(|l| {
+            l.turn = Some(Turn::new());
             l.last_text = old.last_text.clone();
             l.session.send(old.last_text.clone())
         });

@@ -106,6 +106,7 @@ impl ClaudeSession {
         let (ctl_tx, ctl_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel();
         tokio::spawn(supervise(
+            pid,
             child,
             stdin,
             stdout,
@@ -155,12 +156,43 @@ async fn writer(mut stdin: ChildStdin, mut rx: mpsc::UnboundedReceiver<String>) 
     // Dropping stdin here is the EOF that ends a `-p` session.
 }
 
-async fn stderr_tail(mut stderr: ChildStderr, tail: Arc<Mutex<Vec<u8>>>) {
+/// Stderr lines a process may put into the journal (warn); the rest is counted.
+const STDERR_JOURNAL_LINES: usize = 200;
+
+async fn stderr_tail(mut stderr: ChildStderr, tail: Arc<Mutex<Vec<u8>>>, pid: Option<u32>) {
     let mut buf = [0u8; 4096];
+    let mut pending: Vec<u8> = Vec::new();
+    let mut logged = 0usize;
+    let journal = |line: &[u8], logged: &mut usize| {
+        let l = String::from_utf8_lossy(line);
+        let l = l.trim_end();
+        if l.is_empty() {
+            return;
+        }
+        *logged += 1;
+        if *logged <= STDERR_JOURNAL_LINES {
+            tracing::warn!(pid = ?pid, line = %l, "claude: stderr");
+        }
+    };
     loop {
         match stderr.read(&mut buf).await {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => {
+                journal(&pending, &mut logged);
+                if logged > STDERR_JOURNAL_LINES {
+                    tracing::warn!(pid = ?pid, lines = logged, "claude: stderr lines beyond the journal's share were not logged");
+                }
+                break;
+            }
             Ok(n) => {
+                pending.extend_from_slice(&buf[..n]);
+                while let Some(i) = pending.iter().position(|&b| b == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=i).collect();
+                    journal(&line, &mut logged);
+                }
+                if pending.len() > 8192 {
+                    let line = std::mem::take(&mut pending);
+                    journal(&line, &mut logged);
+                }
                 // A poisoned lock only means another task panicked mid-push;
                 // the bytes are still usable for a diagnostic.
                 let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
@@ -217,7 +249,9 @@ impl State {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn supervise(
+    pid: Option<u32>,
     mut child: Child,
     stdin: ChildStdin,
     stdout: ChildStdout,
@@ -229,7 +263,7 @@ async fn supervise(
     let (wtx, wrx) = mpsc::unbounded_channel();
     tokio::spawn(writer(stdin, wrx));
     let tail = Arc::new(Mutex::new(Vec::new()));
-    let tail_task = tokio::spawn(stderr_tail(stderr, Arc::clone(&tail)));
+    let tail_task = tokio::spawn(stderr_tail(stderr, Arc::clone(&tail), pid));
 
     let mut s = State {
         tr: Translator::new(),
@@ -301,7 +335,7 @@ async fn supervise(
                 }
             },
             _ = async { tokio::time::sleep_until(kill_at.unwrap_or_else(Instant::now)).await }, if kill_at.is_some() && !s.killed => {
-                tracing::debug!("claude: grace period over, killing the process");
+                tracing::warn!(pid = ?pid, "claude: grace period over, killing the process");
                 let _ = child.start_kill();
                 s.killed = true;
                 s.kill_at = None;
@@ -346,7 +380,12 @@ async fn supervise(
             detail: death_detail(status, &tail),
         });
     }
-    tracing::debug!(?status, "claude: process finished");
+    let st = status.map_or_else(|| "unknown".to_string(), |s| s.to_string());
+    if ok || requested || s.killed {
+        tracing::info!(pid = ?pid, status = %st, killed = s.killed, requested, "claude: process finished");
+    } else {
+        tracing::error!(pid = ?pid, status = %st, pending = s.pending, "claude: process ended with a failure");
+    }
 }
 
 fn death_detail(status: Option<ExitStatus>, tail: &Mutex<Vec<u8>>) -> String {

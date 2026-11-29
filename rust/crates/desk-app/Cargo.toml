@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+build = "build.rs"
 
 [dependencies]
 desk-core.workspace = true
@@ -17,6 +18,11 @@ chrono-tz.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "sync", "time", "macros", "fs", "net"] }
 notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
 tracing = "0.1"
+# The session journal (journal/): the registry only. The line format is the
+# journal's own (CONTRACTS «Журнал работы»: flat fields, local time with its
+# offset, the whole line through the redactor), so neither `fmt` nor `json`
+# of tracing-subscriber is compiled in.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"] }
 dirs = "6"
 # Windows Credential Manager; off Windows no platform backend is compiled in
 # (tests use secrets::MemoryStore).

@@ -231,3 +231,62 @@ pub enum UpdateBlock { ChatRunning, TaskRunning, ReviewRunning }   // в это�
 - **uv не вшит** (uv.exe ≈ 33 МБ при бюджете установщика 20 МБ). Задача `provision_runtime` первым шагом скачивает колесо uv с PyPI (`files.pythonhosted.org`, официальная сборка astral-sh), сверяет sha256 колеса и затем самого `uv.exe`, кладёт его в `<data>\py\uv\<version>\uv.exe`; уже лежащий там файл используется только при совпадении суммы. Каждый шаг — строка вывода задачи; команда в `TaskState::command` — две строки (скачивание с URL и суммой, затем `uv sync`). Ошибки — `fetch.error.*`.
   Почему PyPI, а не zip из GitHub Releases astral-sh: сумма берётся из JSON PyPI и проверена при закреплении; адрес на `files.pythonhosted.org` неизменяем. `uv.exe` рядом с `strategy-desk.exe` (ручная офлайн-раскладка) имеет приоритет — тогда скачивания нет.
 - Сборка релиза — только на ПК владельца: `scripts/rust/build-installer.ps1 -Version 0.3.0` (шаблон vault — `node scripts/stage-vault.mjs` из его vault, в git не попадает). CI (`rust-release.yml`, только вручную) собирает с синтетическим шаблоном `-Template demo`, имя `…-setup-DEMO.exe` updater не выбирает никогда; результат — артефакт workflow, не GitHub Release.
+
+## Журнал работы (desk-app::journal, 29.11)
+
+Один файл на запуск процесса — окно и каждый безоконный `run --window …`, от старта до выхода. Его читает тимлид,
+чтобы увидеть, как приложение ведёт себя у владельца на самом деле.
+
+```rust
+// desk_app::journal
+pub enum SessionKind { App, Run(WindowId) }
+pub enum JournalLevel { Normal, Detailed }          // Default = Detailed (0.3.x); from_detailed(bool)
+pub fn init(kind: SessionKind, data_dir: &Path, level: JournalLevel) -> JournalGuard;
+impl JournalGuard {
+    pub fn end(&mut self, reason: &str);            // session_end {reason, uptime_s} + fsync; второй вызов — ничего
+    pub fn file(&self) -> &Path;
+}                                                   // Drop без end = end("drop")
+pub fn end_process(reason: &str);                   // для выхода без раскрутки стека (process::exit после установщика)
+pub fn set_level(level: JournalLevel);              // на ходу; desk-app сам зовёт по settings.journal_detailed
+pub fn set_secrets(values: &[&str]);                // значения → «***» во всех строках, только добавляются
+pub fn current_file() -> Option<PathBuf>;           // после init; сам файл появляется через миг (поток записи)
+pub fn logs_dir(data: &Path) -> PathBuf;            // <data>/logs
+pub fn argv_for_log(args: &[String]) -> Vec<String>;
+pub fn parse_name(name: &str) -> Option<Parsed>;    // {prefix, started, pid}
+```
+
+- **UI пишет в журнал обычными макросами `tracing`** (`tracing::info!(…)`, `debug!`, `warn!`, `error!`); target —
+  путь модуля (`desk_ui::…`), отдельной `ui_event` нет. Поля — `key = value`, `%display`, `?debug` (`?vec` ляжет
+  списком). Текст сообщения — короткая фраза-ключ вида `"область: что случилось"`.
+- **Кто зовёт `init`:** окно — desk-ui (`main.rs`, путь `Cli::Window`: `SessionKind::App`, папка данных
+  `paths::data_dir(None)`, `JournalLevel::Detailed`; guard жить до конца `app::run`, затем `end("window closed")`
+  или своя причина). Безоконный run — desk-app (отдельный блок в `main.rs`, `Cli::Run`), причина `exit <code>`.
+  `init` зовётся один раз на процесс и как можно раньше: события до него в файл не попадают.
+- Стоимость `init` на старте — канал, поток, подписчик, хук паники: ~0,4 мс в debug-сборке (`journal: init`,
+  поле `init_us`). Папка, хранение, прошлый файл, версия ОС, `settings.json` и открытие файла — в потоке записи.
+- Файл: `<data>/logs/<app|run-eu|run-us|run-review>-YYYY-MM-DD_HH-MM-SS-<pid>.jsonl` (местное время старта).
+  Строка — один JSON-объект: `ts` (местное, `2026-11-29T09:30:00.123+02:00`), `lvl` (`ERROR|WARN|INFO|DEBUG`),
+  `target`, `msg`, затем поля события (совпавшее имя → `f_<имя>`, строка длиннее 4000 символов обрезается).
+  Сброс на диск после каждой пачки; `end` и паника — с `fsync`. Сверх 64 МБ в одном файле — только warn/error.
+- Хранение при старте: файлы журнала старше 30 дней удаляются, затем самые старые, пока все вместе > 150 МБ.
+  `run-<D>-<w>.log` и `run.lock` не трогаются и пишутся как прежде.
+- Первая строка `session_start`: `version`, `git_sha` (build.rs desk-app; `DESK_GIT_SHA` из окружения сильнее),
+  `kind`, `window`, `pid`, `exe`, `args` (через редактор), `data_dir`, `level`, `os`, `vault` и `settings` — как в
+  `settings.json` на диске (`null`, если файла ещё нет; секретов в настройках нет), `previous_session`
+  `{file, ended_cleanly, last_event_ts, last_msg, still_running}` — прошлый файл того же вида, `retention`.
+  Нет `session_end` у прошлого и его процесс не жив → вторая строка `previous_session_unclean` (warn).
+  `has_tv_session` — в событиях `secrets: store` (окно) и `run: secrets` (run).
+- Паника: строка `panic {panic_msg, location, thread, backtrace}` (error) и сброс до штатного хука; release
+  собран с `panic = "abort"`, поэтому `session_end` после паники нет — это и есть признак.
+- **Чего в файле не бывает:** значений секретов (sessionid регистрируется при чтении и записи в `secrets`, код
+  входа — при `TaskInput`; плюс `TV_SESSIONID=…`/`sessionid=…` в тексте и поля с именами `token`, `cookie`,
+  `password`, `*_token`, … — всё в `***`), значений окружения (только ключи), текста сообщений чата и ответов
+  (только длины, число и имена инструментов, длительности), содержимого двух файлов владельца сверх
+  `{date, region, side}` / id ответов и длины заметки.
+- Что пишет desk-app: каждая `Command` (`command {cmd, args, ms, outcome, error_key}`), каждая ошибка для UI
+  (`app: error shown to the owner`, error), загрузка дня (`day: loaded {date, ms, read_ms, files}`, битые файлы —
+  warn), пачки watcher (debug), записи в vault, чат (запуск с argv, сессия, `turn_start`/`turn_end` с токенами,
+  стоимостью, инструментами и мс, stderr — warn, стоп, ошибки драйвера, конец процесса), задачи (старт с
+  показанной командой, вывод — debug, при ошибке — последние 40 строк warn, итог и мс), смену лампочек,
+  запуск TradingView, Планировщик, рантайм, решения обновлений, сохранение настроек (`changed` — имена ключей),
+  все шаги run; раз в минуту — сводка публикаций снимка (debug).

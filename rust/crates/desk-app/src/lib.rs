@@ -9,6 +9,7 @@ pub mod claude;
 pub mod day;
 pub mod diagnose;
 pub mod fetch;
+pub mod journal;
 pub mod macro_env;
 pub mod ops;
 pub mod paths;

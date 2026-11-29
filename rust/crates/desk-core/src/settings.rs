@@ -113,6 +113,10 @@ pub struct Settings {
     /// The tray reminder before a window (TZ item 24). Off until the owner turns it on.
     #[serde(deserialize_with = "lenient::de")]
     pub tray_reminder: bool,
+    /// The session journal (`<data>/logs/*.jsonl`) at debug for the desk's own
+    /// crates. On by default in 0.3.x, while the owner's first weeks are read.
+    #[serde(deserialize_with = "on_by_default")]
+    pub journal_detailed: bool,
 }
 
 impl Default for Settings {
@@ -132,6 +136,7 @@ impl Default for Settings {
             tv_session_verified_at: None,
             update_check: true,
             tray_reminder: false,
+            journal_detailed: true,
         }
     }
 }
@@ -262,6 +267,8 @@ pub fn import_electron(old: &Value) -> Settings {
             != Some(false),
         // New in the Rust desk: the old app had no tray.
         tray_reminder: false,
+        // New in the Rust desk, and on by default (0.3.x).
+        journal_detailed: true,
     }
 }
 
@@ -420,5 +427,14 @@ mod tests {
         assert!(import_electron(&json!({"autoCheckUpdates": "x"})).update_check);
         assert!(import_electron(&json!({})).update_check);
         assert!(!import_electron(&json!({"autoCheckUpdates": true})).tray_reminder);
+    }
+
+    #[test]
+    fn the_journal_is_detailed_unless_turned_off() {
+        assert!(Settings::default().journal_detailed);
+        assert!(Settings::from_json(b"{}").journal_detailed);
+        assert!(Settings::from_json(br#"{"journal_detailed": "x"}"#).journal_detailed);
+        assert!(!Settings::from_json(br#"{"journal_detailed": false}"#).journal_detailed);
+        assert!(import_electron(&json!({})).journal_detailed);
     }
 }

@@ -104,6 +104,72 @@ pub enum Command {
     InstallUpdate,
 }
 
+impl Command {
+    /// The journal's name of the command.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::OpenDay(_) => "OpenDay",
+            Command::Today => "Today",
+            Command::WriteHumanRead { .. } => "WriteHumanRead",
+            Command::WriteDayAnswers { .. } => "WriteDayAnswers",
+            Command::LoadShot(_) => "LoadShot",
+            Command::SetVault(_) => "SetVault",
+            Command::Chat(c) => c.name(),
+            Command::CheckStatus => "CheckStatus",
+            Command::LaunchTradingView => "LaunchTradingView",
+            Command::RunTask(_) => "RunTask",
+            Command::TaskInput { .. } => "TaskInput",
+            Command::StopTask(_) => "StopTask",
+            Command::SaveSettings(_) => "SaveSettings",
+            Command::SetTvSession(_) => "SetTvSession",
+            Command::ClearTvSession => "ClearTvSession",
+            Command::ClearRuntime => "ClearRuntime",
+            Command::RunPreflight => "RunPreflight",
+            Command::SkipStep(_) => "SkipStep",
+            Command::FinishWizard => "FinishWizard",
+            Command::CheckUpdate => "CheckUpdate",
+            Command::DownloadUpdate => "DownloadUpdate",
+            Command::InstallUpdate => "InstallUpdate",
+        }
+    }
+
+    /// Small arguments for the journal. Never a secret, never chat text or
+    /// the owner's note (their lengths only); the owner's answers as ids.
+    pub fn log_args(&self) -> String {
+        match self {
+            Command::OpenDay(d) => format!("date={d}"),
+            Command::WriteHumanRead {
+                date,
+                region,
+                side,
+                before_scale,
+            } => format!(
+                "date={date} region={} side={side:?} before_scale={before_scale}",
+                region.as_str()
+            ),
+            Command::WriteDayAnswers {
+                date,
+                regions,
+                note,
+            } => format!(
+                "date={date} regions={} note_len={}",
+                serde_json::to_string(regions).unwrap_or_default(),
+                note.chars().count()
+            ),
+            Command::LoadShot(rel) => format!("path={rel}"),
+            Command::SetVault(v) => format!("vault={}", v.display()),
+            Command::Chat(c) => c.log_args(),
+            Command::RunTask(id) | Command::StopTask(id) => format!("task={}", id.as_str()),
+            Command::TaskInput { id, text } => {
+                format!("task={} len={}", id.as_str(), text.chars().count())
+            }
+            Command::SetTvSession(v) => format!("len={}", v.trim().chars().count()),
+            Command::SkipStep(id) => format!("step={id:?}"),
+            _ => String::new(),
+        }
+    }
+}
+
 /// A screenshot as the UI may find it in the snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShotState {
@@ -248,7 +314,29 @@ struct Shared {
     snap: RwLock<Snapshot>,
     repaint: RwLock<Option<Repaint>>,
     bench_watch: bool,
+    /// Publishes (and chat events folded into them) since the last journal
+    /// summary, which is written at most once a minute.
+    stats: std::sync::Mutex<PublishStats>,
 }
+
+struct PublishStats {
+    since: std::time::Instant,
+    publishes: u64,
+    chat_events: u64,
+}
+
+impl Default for PublishStats {
+    fn default() -> Self {
+        Self {
+            since: std::time::Instant::now(),
+            publishes: 0,
+            chat_events: 0,
+        }
+    }
+}
+
+/// How often the journal gets the snapshot summary.
+const PUBLISH_SUMMARY: Duration = Duration::from_secs(60);
 
 impl Shared {
     /// Apply a change and wake the UI. Callers only call this with a real
@@ -262,6 +350,7 @@ impl Shared {
             s.rev += 1;
             s.rev
         };
+        self.count_publish(rev);
         if self.bench_watch {
             let ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -278,8 +367,49 @@ impl Shared {
         }
     }
 
+    fn count_publish(&self, rev: u64) {
+        let mut st = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+        st.publishes += 1;
+        if st.since.elapsed() >= PUBLISH_SUMMARY {
+            tracing::debug!(
+                publishes = st.publishes,
+                chat_events = st.chat_events,
+                rev,
+                secs = st.since.elapsed().as_secs(),
+                "snapshot: publishes (chat events coalesced into them)"
+            );
+            *st = PublishStats::default();
+        }
+    }
+
+    fn count_chat_event(&self) {
+        self.stats
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .chat_events += 1;
+    }
+
     fn read<T>(&self, f: impl FnOnce(&Snapshot) -> T) -> T {
         f(&self.snap.read().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// The update state in a few words (no release notes in the journal).
+fn update_state_name(s: &upd::UpdateState) -> String {
+    use upd::UpdateState as U;
+    match s {
+        U::Idle => "idle".into(),
+        U::Checking => "checking".into(),
+        U::UpToDate => "up_to_date".into(),
+        U::Available { version, .. } => format!("available {version}"),
+        U::Downloading {
+            version,
+            done,
+            total,
+        } => format!("downloading {version} {done}/{total}"),
+        U::Ready { version } => format!("ready {version}"),
+        U::Blocked { version, reason } => format!("blocked {version} {reason:?}"),
+        U::Failed { error_key, detail } => format!("failed {error_key}: {detail}"),
     }
 }
 
@@ -323,6 +453,7 @@ impl AppHandle {
             snap: RwLock::new(Snapshot::default()),
             repaint: RwLock::new(None),
             bench_watch,
+            stats: std::sync::Mutex::new(PublishStats::default()),
         });
         let (tx, rx) = mpsc::unbounded_channel();
         // current_thread: the app's own work is small and mostly waiting;
@@ -366,6 +497,7 @@ impl AppHandle {
             input: DayInput::new(),
             keys: HashSet::new(),
             errors: Vec::new(),
+            errors_total: 0,
         };
         let thread = std::thread::Builder::new()
             .name("desk-app".into())
@@ -450,16 +582,30 @@ struct Actor {
     /// `day_files(open)` as a set.
     keys: HashSet<String>,
     errors: Vec<UserError>,
+    /// Every error ever pushed (the list above is capped): a command's outcome.
+    errors_total: u64,
 }
 
 impl Actor {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Msg>) {
+        let t0 = std::time::Instant::now();
+        tracing::info!(
+            vault = ?self.vault,
+            vault_override = self.vault_override,
+            data_dir = ?self.data_dir,
+            "app: background loop starting"
+        );
         self.start_ops();
         self.start_watcher();
         self.refresh_index().await;
         self.start_chats().await;
         // The lights and the checks: once at start, then on events (no polling loop).
         self.refresh_all();
+        tracing::info!(
+            ms = t0.elapsed().as_millis() as u64,
+            vault = ?self.vault,
+            "app: background loop ready"
+        );
         let mut last_chat_publish = tokio::time::Instant::now() - CHAT_FRAME;
         loop {
             let dirty = self.chats.as_ref().is_some_and(|c| c.is_dirty())
@@ -486,8 +632,9 @@ impl Actor {
                 }
                 msg = rx.recv() => match msg {
                     None => break,
-                    Some(Msg::Cmd(c)) => self.command(c).await,
+                    Some(Msg::Cmd(c)) => self.logged_command(c).await,
                     Some(Msg::Chat(m)) => {
+                        self.shared.count_chat_event();
                         let vault = self.vault.clone();
                         if let Some(chats) = self.chats.as_mut() {
                             if let Err(e) = chats.on_msg(m, vault.as_deref(), Utc::now()) {
@@ -495,13 +642,20 @@ impl Actor {
                             }
                         }
                     }
-                    Some(Msg::Changed(g, names)) if g == self.watch_gen => self.changed(names).await,
+                    Some(Msg::Changed(g, names)) if g == self.watch_gen => {
+                        tracing::debug!(n = names.len(), files = ?names, "watch: batch");
+                        self.changed(names).await
+                    }
                     Some(Msg::Changed(..)) => {}
                     Some(Msg::Status(lights)) => self.on_status(lights),
                     Some(Msg::Preflight(checks, at)) => self.on_preflight(checks, at),
                     Some(Msg::Task(ev)) => self.on_task(ev),
                     Some(Msg::Update(ev)) => self.on_update(ev),
                     Some(Msg::TvLaunched(r)) => {
+                        match &r {
+                            Ok(l) => tracing::info!(launched = ?l, "tradingview: launch finished"),
+                            Err(e) => tracing::error!(error = ?e, key = e.key(), "tradingview: launch failed"),
+                        }
                         if let Err(e) = r {
                             self.error(UserError::new(e.key()));
                         }
@@ -510,9 +664,33 @@ impl Actor {
                 },
             }
         }
+        tracing::info!("app: the UI dropped its handle, stopping");
         self.watcher = None;
         if let Some(chats) = self.chats.take() {
             chats.close().await;
+        }
+        tracing::info!("app: background loop stopped");
+    }
+
+    /// One command, with its name, small args, outcome and duration in the journal.
+    async fn logged_command(&mut self, c: Command) {
+        let (name, args) = (c.name(), c.log_args());
+        if let Command::SetTvSession(v) | Command::TaskInput { text: v, .. } = &c {
+            // A cookie or a login code: masked before anything can log it.
+            crate::journal::set_secrets(&[v]);
+        }
+        let (t, e0) = (std::time::Instant::now(), self.errors_total);
+        self.command(c).await;
+        let ms = t.elapsed().as_millis() as u64;
+        if self.errors_total > e0 {
+            let key = self
+                .errors
+                .last()
+                .map(|e| e.key.clone())
+                .unwrap_or_default();
+            tracing::warn!(cmd = name, args = %args, ms, outcome = "error", error_key = %key, "command");
+        } else {
+            tracing::info!(cmd = name, args = %args, ms, outcome = "ok", "command");
         }
     }
 
@@ -555,7 +733,10 @@ impl Actor {
                 let _ = tx.send(Msg::Changed(gen, names));
             }
         }) {
-            Ok(w) => self.watcher = Some(w),
+            Ok(w) => {
+                tracing::info!(vault = %vault.display(), gen, "watch: watching state/");
+                self.watcher = Some(w)
+            }
             Err(e) => self.error(UserError::new(keys::WATCH_FAILED).var("detail", e.to_string())),
         }
     }
@@ -580,7 +761,10 @@ impl Actor {
                 side,
                 before_scale,
             } => {
-                self.write(move |vault| {
+                let name = vault_write::OwnerFile::HumanRead { date, region }
+                    .file_name()
+                    .unwrap_or_default();
+                self.write(name, move |vault| {
                     vault_write::write_human_read(
                         vault,
                         date,
@@ -598,7 +782,10 @@ impl Actor {
                 regions,
                 note,
             } => {
-                self.write(move |vault| {
+                let name = vault_write::OwnerFile::DayAnswers { date }
+                    .file_name()
+                    .unwrap_or_default();
+                self.write(name, move |vault| {
                     vault_write::write_day_answers(vault, date, regions, &note, Utc::now())
                         .map(drop)
                 })
@@ -756,14 +943,38 @@ impl Actor {
                 tracing::info!("update: the installer runs, the desk ends");
                 let launcher = Arc::clone(&u.launcher);
                 self.publish_update();
+                // `exit` does not unwind: the session ends here, not in the guard.
+                crate::journal::end_process("update: installer started");
                 launcher.exit();
                 return;
             }
         }
+        tracing::info!(
+            press = c.name(),
+            busy = ?busy,
+            state = %update_state_name(&u.view.state),
+            "update: decision"
+        );
         self.publish_update();
     }
 
     fn on_update(&mut self, ev: UpdateEvent) {
+        match &ev {
+            UpdateEvent::Checked { result, .. } => match result {
+                Ok(Some(f)) => {
+                    tracing::info!(version = %f.version, installer = %f.installer.name, "update: check found a newer version")
+                }
+                Ok(None) => tracing::info!("update: check, up to date"),
+                Err(e) => tracing::error!(error = ?e, "update: check failed"),
+            },
+            UpdateEvent::Progress { .. } => {}
+            UpdateEvent::Downloaded(Ok(p)) => {
+                tracing::info!(file = %p.display(), "update: downloaded and verified")
+            }
+            UpdateEvent::Downloaded(Err(e)) => {
+                tracing::error!(error = ?e, "update: download failed")
+            }
+        }
         if let Some(u) = self.updater.as_mut() {
             u.on_event(ev);
         }
@@ -929,6 +1140,12 @@ impl Actor {
 
     fn on_preflight(&mut self, checks: Vec<Check>, at: i64) {
         self.preflight_busy = false;
+        let not_ok: Vec<String> = checks
+            .iter()
+            .filter(|c| !matches!(c.state, desk_core::preflight::CheckState::Ok))
+            .map(|c| format!("{:?}={:?}", c.id, c.state))
+            .collect();
+        tracing::debug!(checks = checks.len(), not_ok = ?not_ok, "preflight: checks gathered");
         match self.ops.as_mut().map(|o| o.reconcile_skips(&checks)) {
             Some(Ok(true)) => self.publish_settings(),
             Some(Err(e)) => self.error(e),
@@ -954,6 +1171,14 @@ impl Actor {
                 || s.status.checked_at == 0
         });
         if changed {
+            let brief = |l: &crate::status::Light| format!("{:?} {}", l.state, l.key);
+            tracing::info!(
+                tradingview = %brief(&lights.tradingview),
+                cdp = %brief(&lights.cdp),
+                claude = %brief(&lights.claude),
+                vault = %brief(&lights.vault),
+                "status: lights changed"
+            );
             let l = Arc::new(lights);
             self.shared.publish(|s| s.status = l);
         }
@@ -969,6 +1194,7 @@ impl Actor {
             o.settings.tv_desktop_exe.clone(),
             self.weak.clone(),
         );
+        tracing::info!(port, exe = %exe, "tradingview: launch requested");
         tokio::spawn(async move {
             let r = tv_launch::launch(port, &exe, Duration::from_secs(30)).await;
             if let Some(tx) = weak.upgrade() {
@@ -986,6 +1212,8 @@ impl Actor {
     }
 
     fn error(&mut self, e: UserError) {
+        tracing::error!(key = %e.key, vars = ?e.vars, "app: error shown to the owner");
+        self.errors_total += 1;
         self.errors.push(e);
         if self.errors.len() > ERRORS_KEPT {
             let cut = self.errors.len() - ERRORS_KEPT;
@@ -1003,14 +1231,18 @@ impl Actor {
     /// the same way it follows the skill's writes.
     async fn write(
         &mut self,
+        name: String,
         f: impl FnOnce(&std::path::Path) -> Result<(), WriteError> + Send + 'static,
     ) {
         let Some(vault) = self.vault.clone() else {
             self.error(UserError::new(keys::VAULT_NOT_SET));
             return;
         };
+        let t = std::time::Instant::now();
         match tokio::task::spawn_blocking(move || f(&vault)).await {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => {
+                tracing::info!(file = %name, ms = t.elapsed().as_millis() as u64, "vault: owner file written");
+            }
             Ok(Err(e)) => {
                 let mut err = UserError::new(e.key());
                 if matches!(e, WriteError::Io(_) | WriteError::Core(_)) {
@@ -1028,6 +1260,7 @@ impl Actor {
         if self.vault.as_deref() == Some(vault.as_path()) {
             return;
         }
+        tracing::info!(from = ?self.vault, to = %vault.display(), "app: vault changed");
         self.vault = Some(vault);
         if let Some(chats) = self.chats.as_mut() {
             chats.vault_changed();
@@ -1070,14 +1303,28 @@ impl Actor {
             self.error(UserError::new(keys::VAULT_NOT_SET));
             return;
         };
+        let t = std::time::Instant::now();
         let res = tokio::task::spawn_blocking(move || {
             let input = day::read_day(&vault, date);
+            let read_ms = t.elapsed().as_millis() as u64;
             let built = load_day(&input, date);
-            (input, built)
+            (input, built, read_ms)
         })
         .await;
         match res {
-            Ok((input, built)) => {
+            Ok((input, built, read_ms)) => {
+                let broken: Vec<&str> = input
+                    .files
+                    .iter()
+                    .filter(|(k, b)| k.ends_with(".json") && desk_core::js::parse_json(b).is_none())
+                    .map(|(k, _)| k.as_str())
+                    .collect();
+                let ms = t.elapsed().as_millis() as u64;
+                if broken.is_empty() {
+                    tracing::info!(date = %date, ms, read_ms, files = input.files.len(), "day: loaded");
+                } else {
+                    tracing::warn!(date = %date, ms, read_ms, files = input.files.len(), broken = ?broken, "day: loaded, some files unreadable (shown as missing)");
+                }
                 self.open = Some(date);
                 self.input = input;
                 self.keys = day::day_keys(date);
@@ -1113,6 +1360,7 @@ impl Actor {
                 match res {
                     Ok((input, built)) => {
                         self.input = input;
+                        tracing::debug!(date = %date, rebuilt = built.is_some(), "day: changed files re-read");
                         if let Some(built) = built {
                             self.publish_day(built);
                         }
@@ -1140,6 +1388,7 @@ impl Actor {
                     .shared
                     .read(|s| *s.days_index == marks && *s.index == index);
                 if !unchanged {
+                    tracing::debug!(days = marks.len(), "day: index changed");
                     let (marks, index) = (Arc::new(marks), Arc::new(index));
                     self.shared.publish(|s| {
                         s.days_index = marks;
@@ -1160,7 +1409,10 @@ impl Actor {
         let res = tokio::task::spawn_blocking(move || shots::load_shot(&vault, &rel)).await;
         let entry = match res {
             Ok(Ok(s)) => ShotState::Ready(Arc::new(s)),
-            Ok(Err(why)) => ShotState::Refused(why),
+            Ok(Err(why)) => {
+                tracing::warn!(path = %key, why = ?why, "shots: refused");
+                ShotState::Refused(why)
+            }
             Err(e) => return self.read_failed(e),
         };
         let current = self.shared.read(|s| Arc::clone(&s.shots));
@@ -1246,6 +1498,7 @@ mod tests {
             snap: RwLock::new(Snapshot::default()),
             repaint: RwLock::new(None),
             bench_watch: false,
+            stats: std::sync::Mutex::new(PublishStats::default()),
         };
         shared.publish(|_| {}); // before a callback is set: rev moves, nothing to call
         let calls = Arc::new(AtomicU64::new(0));
