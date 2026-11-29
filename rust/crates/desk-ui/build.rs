@@ -1,22 +1,22 @@
-//! Prepares the screenshots of «Справка» (the usage part of README.md): every
-//! PNG that part refers to is box-downscaled to at most 1280 px wide and
-//! re-encoded, so the exe carries ~0.9 MB instead of ~2.2 MB of pictures.
+//! Prepares the pictures of «Справка» (docs/rust/GUIDE.md, the Rust desk's
+//! own guide): every PNG the guide names is put into the exe as it is when
+//! it is at most 1280 px wide (the guide's are cropped, 256-colour kittest
+//! snapshots, `tools/guide-shots.py`), else box-downscaled and re-encoded.
 //! Writes `$OUT_DIR/guide_images.rs` (a table of path, size and bytes); with
-//! no README or no images the table is empty and the guide shows text only.
+//! no guide or no images the table is empty and the guide shows text only.
 
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The first line of the usage part (sections 1–4 are installation).
-const USAGE_MARKER: &str = "## 5. Главный экран";
 const MAX_W: usize = 1280;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
-    let root = manifest.join("../../..");
-    let readme = root.join("README.md");
+    // Paths in the guide are relative to its own folder.
+    let root = manifest.join("../../../docs/rust");
+    let readme = root.join("GUIDE.md");
     println!("cargo:rerun-if-changed={}", readme.display());
     println!("cargo:rerun-if-changed=build.rs");
     let md = fs::read_to_string(&readme).unwrap_or_default();
@@ -43,11 +43,10 @@ fn main() {
     let _ = fs::write(out.join("guide_images.rs"), table);
 }
 
-/// `![alt](path.png)` lines of the usage part, in order, without repeats.
+/// `![alt](path.png)` lines of the guide, in order, without repeats.
 fn usage_images(md: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
-    let start = md.lines().position(|l| l.trim_end() == USAGE_MARKER);
-    for line in md.lines().skip(start.unwrap_or(0)) {
+    for line in md.lines() {
         let l = line.trim();
         if let (true, Some(open)) = (l.starts_with("!["), l.find("](")) {
             let path = l[open + 2..].trim_end_matches(')').trim();
@@ -68,8 +67,16 @@ fn is_safe(p: &str) -> bool {
             .any(|c| matches!(c, std::path::Component::ParentDir))
 }
 
-/// PNG → box-downscaled RGB(A) PNG, whole factor, ≤ `MAX_W` wide.
+/// A PNG as it goes into the exe: as it is when it fits, else box-downscaled
+/// (whole factor) to ≤ `MAX_W` wide and re-encoded.
 fn shrink(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    let head = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .ok()
+        .map(|r| (r.info().width as usize, r.info().height as usize))?;
+    if head.0 <= MAX_W {
+        return Some((head.0, head.1, bytes.to_vec()));
+    }
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
     dec.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = dec.read_info().ok()?;

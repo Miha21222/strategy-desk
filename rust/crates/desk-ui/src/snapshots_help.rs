@@ -141,7 +141,7 @@ fn check_download_and_the_two_switches() {
 }
 
 #[test]
-fn the_guide_shows_the_usage_part_and_gives_its_pictures_back() {
+fn the_guide_shows_the_rust_desk_and_gives_its_pictures_back() {
     let mut h = screen_sized(
         Theme::Light,
         TODAY,
@@ -154,17 +154,12 @@ fn the_guide_shows_the_usage_part_and_gives_its_pictures_back() {
     h.run();
     for s in [
         "Справка",
-        "5. Главный экран",
-        "Слева, под заголовком «Подключения», четыре лампочки",
-        "Анимация — в инструкции на GitHub",
+        "Главный экран",
+        "Сначала твой взгляд",
         "Мастер настройки",
     ] {
         assert!(has(&h, s), "missing: {s}");
     }
-    assert!(
-        !has(&h, "3.2. Запустить установщик"),
-        "installation stays on GitHub"
-    );
     assert!(
         h.state_mut().help_mut().live() >= 1,
         "the first picture is decoded"
@@ -193,6 +188,19 @@ fn help_snapshots() {
         let name = format!("help_{}", theme_name(theme));
         results.add(h.try_snapshot_options(name, &snapshot_options()));
     }
+    // The page further down (light only): the day's review and «Почему так».
+    let mut h = screen_sized(
+        Theme::Light,
+        TODAY,
+        "2026-10-26",
+        Some(WindowId::Eu),
+        3200.0,
+    );
+    h.state_mut().help_mut().sync = true;
+    h.state_mut().chat_mut().page = Page::Help;
+    h.run();
+    h.run();
+    results.add(h.try_snapshot_options("help_light_long", &snapshot_options()));
 }
 
 /// The update block alone, in every state and both themes.

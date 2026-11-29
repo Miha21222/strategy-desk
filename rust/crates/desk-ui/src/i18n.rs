@@ -80,10 +80,8 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.help.title", "Справка"),
     (
         "desk.help.intro",
-        "Как пользоваться Desk каждый день · установка и мастер — в полной инструкции на GitHub",
+        "Что на экране и что нажимать утром, днём и вечером",
     ),
-    ("desk.help.github", "Полная инструкция на GitHub"),
-    ("desk.help.animation", "Анимация — в инструкции на GitHub"),
     ("desk.chat.loading", "Загружаю разговор…"),
     ("desk.chat.creating", "Создаю чат…"),
     (

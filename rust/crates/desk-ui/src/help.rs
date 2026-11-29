@@ -1,6 +1,7 @@
-//! «Справка» (TZ item 23): the usage part of README.md — the same guide the
-//! repository shows — drawn with the chat's Markdown renderer, with the
-//! screenshots `build.rs` re-encoded into the exe. A picture is decoded only
+//! «Справка» (TZ item 23): docs/rust/GUIDE.md, the Rust desk's own guide
+//! (README.md stays the Electron app's until the switchover), drawn with the
+//! chat's Markdown renderer, with the pictures `build.rs` puts into the exe
+//! (cropped kittest snapshots of these screens on the demo vault). A picture is decoded only
 //! when it scrolls into view, on its own thread, and every texture goes when
 //! the page is left.
 
@@ -17,26 +18,15 @@ use crate::theme::{radius, space, text, Palette};
 
 include!(concat!(env!("OUT_DIR"), "/guide_images.rs"));
 
-/// The user guide (repository root).
-const README: &str = include_str!("../../../../README.md");
+/// The guide (docs/rust/GUIDE.md); its picture paths are relative to docs/rust.
+const GUIDE: &str = include_str!("../../../../docs/rust/GUIDE.md");
 
-/// The first line of the usage part; sections 1–4 are installation.
-pub const USAGE_MARKER: &str = "## 5. Главный экран";
-
-/// The guide on GitHub, for the animations the exe does not carry.
-pub const GUIDE_URL: &str = "https://github.com/Miha21222/strategy-desk#readme";
-
-/// Everything from the usage marker on; the whole guide if the marker moved
-/// (a longer page beats an empty one).
-pub fn usage(md: &str) -> &str {
-    let mut at = 0;
-    for line in md.split_inclusive('\n') {
-        if line.trim_end() == USAGE_MARKER {
-            return &md[at..];
-        }
-        at += line.len();
+/// The guide without its own `# title` (the page has one).
+pub fn body(md: &str) -> &str {
+    match md.split_once('\n') {
+        Some((first, rest)) if first.starts_with("# ") => rest,
+        _ => md,
     }
-    md
 }
 
 /// A piece of the guide: text, or a picture on a line of its own.
@@ -80,7 +70,7 @@ pub fn segments(md: &str) -> Vec<Seg> {
 
 fn guide() -> &'static [Seg] {
     static SEGS: OnceLock<Vec<Seg>> = OnceLock::new();
-    SEGS.get_or_init(|| segments(usage(README)))
+    SEGS.get_or_init(|| segments(body(GUIDE)))
 }
 
 /// A screenshot the exe carries: (width, height, PNG bytes).
@@ -206,25 +196,19 @@ pub fn page(ui: &mut Ui, p: &Palette, imgs: &mut HelpImages) -> Option<HelpEvent
             Seg::Image { alt, path } => image(ui, p, imgs, alt, path),
         }
     }
-    if kit::link(ui, p, t("desk.help.github")).clicked() {
-        ui.ctx().open_url(egui::OpenUrl::new_tab(GUIDE_URL));
-    }
     event
 }
 
 fn image(ui: &mut Ui, p: &Palette, imgs: &mut HelpImages, alt: &str, path: &str) {
     let Some((w, h, bytes)) = shipped(path) else {
-        // An animation (or a picture the exe does not carry): say what it shows.
+        // A picture the exe does not carry: say what it shows.
         Frame::new()
             .fill(p.bg_elev)
             .corner_radius(CornerRadius::same(radius::SM))
             .inner_margin(Margin::symmetric(space::S6 as i8, space::S4 as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(bold(alt, text::MD, p.fg));
-                if kit::link(ui, p, t("desk.help.animation")).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(GUIDE_URL));
-                }
+                ui.label(txt(alt, text::MD, p.fg_muted));
             });
         return;
     };
@@ -265,16 +249,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_usage_part_starts_at_the_main_screen() {
-        let u = usage(README);
-        assert!(u.starts_with(USAGE_MARKER), "{}", &u[..u.len().min(40)]);
-        assert!(!u.contains("### 3.2. Запустить установщик"));
-        assert_eq!(usage("# нет маркера\n"), "# нет маркера\n");
+    fn the_guide_is_the_rust_desks_and_drops_its_title() {
+        let b = body(GUIDE);
+        assert!(!b.starts_with("# "));
+        assert!(b.contains("## Сначала твой взгляд"));
+        // Electron-only parts stay out (the hidden «Не согласен?» included).
+        for gone in ["Для продвинутых", "Не согласен?", "Вкладка «Чат»", "Помощь"]
+        {
+            assert!(!GUIDE.contains(gone), "{gone}");
+        }
+        assert_eq!(body("без заголовка\n"), "без заголовка\n");
     }
 
     #[test]
-    fn pictures_split_the_text_and_ship_downscaled() {
-        let segs = segments(usage(README));
+    fn every_picture_ships_small() {
+        let segs = segments(body(GUIDE));
         let imgs: Vec<&str> = segs
             .iter()
             .filter_map(|s| match s {
@@ -282,27 +271,21 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(imgs.contains(&"docs/guide/img/02-desk-after-read.png"));
-        assert!(
-            imgs.iter().any(|p| p.ends_with(".gif")),
-            "animations stay as notes"
-        );
-        // Every PNG the part shows is in the exe, at most 1280 px wide, and
-        // the whole set stays small.
-        for p in imgs.iter().filter(|p| p.ends_with(".png")) {
+        assert!(imgs.len() >= 5, "{imgs:?}");
+        for p in &imgs {
             let (w, _, bytes) = shipped(p).unwrap_or_else(|| panic!("not shipped: {p}"));
             assert!(w <= 1280, "{p}: {w}");
             assert!(decode_png(bytes).is_some(), "{p}");
         }
         let total: usize = GUIDE_IMAGES.iter().map(|(.., b)| b.len()).sum();
-        assert!(total < 1_200_000, "guide pictures: {total} bytes");
+        assert!(total < 500_000, "guide pictures: {total} bytes");
     }
 
     #[test]
     fn image_lines_are_read_alone() {
         assert_eq!(
-            image_line("![Главный экран](docs/guide/img/02.png)\n"),
-            Some(("Главный экран".into(), "docs/guide/img/02.png".into()))
+            image_line("![Утро](guide/01-ask.png)\n"),
+            Some(("Утро".into(), "guide/01-ask.png".into()))
         );
         assert_eq!(image_line("текст ![a](b.png)"), None);
     }
