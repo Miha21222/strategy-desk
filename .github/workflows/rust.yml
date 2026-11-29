@@ -1,14 +1,27 @@
-# The Rust rewrite (docs/rust/TZ.md). Windows because that is the only target
-# the app ships for; the cloud agents run the same commands on Linux first.
+# The check every change has to pass since 0.3.0 (the Electron desk and its
+# CI are gone): fmt, clippy, the tests with the golden fixtures, the release
+# build. Windows, because that is the only target the app ships for; the
+# cloud agents run the same commands on Linux first.
+#
+# Pull requests into stage and main run it whatever they touch (a required
+# check must never be skipped by a path filter); pull requests into the
+# rewrite's own branch and pushes run it only when something the binary is
+# built from changed: rust/, the prompt appendices it embeds (include_str!),
+# and the guide build.rs puts into the exe.
 name: Rust
 
 on:
   pull_request:
-    branches: [rust]
-    paths: ["rust/**", ".github/workflows/rust.yml"]
+    branches: [stage, main, rust]
   push:
-    branches: [rust]
-    paths: ["rust/**", ".github/workflows/rust.yml"]
+    branches: [stage, main, rust]
+    paths:
+      - "rust/**"
+      - "prompt/**"
+      - "docs/rust/GUIDE.md"
+      - "docs/rust/guide/**"
+      - "scripts/rust/**"
+      - ".github/workflows/rust.yml"
 
 concurrency:
   group: rust-${{ github.ref }}
@@ -32,9 +45,25 @@ jobs:
         with:
           workspaces: rust
       - run: cargo fmt --all --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test --all --features desk-core/golden
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --features desk-core/golden
       - run: cargo build --release -p desk-ui
       - name: Size of strategy-desk.exe
         shell: pwsh
         run: "'{0:N1} MB' -f ((Get-Item target/release/strategy-desk.exe).Length / 1MB)"
+      # Windows PowerShell 5.1 reads a .ps1 without a BOM in the ANSI code page
+      # (docs/rust/TEAM.md): every script the owner runs locally (scripts/rust)
+      # is ASCII or starts with a UTF-8 BOM. .github/e2e runs under pwsh 7 only,
+      # which reads UTF-8 without a BOM.
+      - name: Script encodings (ASCII or UTF-8 with BOM)
+        shell: pwsh
+        working-directory: .
+        run: |
+          $bad = @()
+          foreach ($f in Get-ChildItem -Recurse -File -Include *.ps1 -Path scripts/rust) {
+            $b = [IO.File]::ReadAllBytes($f.FullName)
+            $bom = $b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF
+            if (-not $bom -and @($b | Where-Object { $_ -gt 0x7F }).Count -gt 0) { $bad += $f.FullName }
+          }
+          if ($bad) { throw "non-ASCII without a BOM: $($bad -join ', ')" }
+          'ok'
