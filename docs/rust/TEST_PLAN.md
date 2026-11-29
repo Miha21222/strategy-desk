@@ -343,6 +343,12 @@ base64 в логе job, если хост артефактов недоступ�
 
 Числа GUI на ВМ с программным OpenGL — **не** перф-метрики (их меряет QA · перформанс на железе).
 
+Первый зелёный прогон — 29.11, коммит `830e9d1`, https://github.com/Miha21222/strategy-desk/actions/runs/46271058873:
+все 11 шагов PASS (`provision-runtime`: Python 3.13, `pandas 3.0.5 tvmcp ok`; `gui-bench`:
+`first_frame_ms` 268, `data_ready_ms` 311 на llvmpipe). Два прогона до него нашли два бага продукта:
+`uv sync` без закреплённого Python брал 3.15.2, под которую нет колёс numba (исправлено `PROVISION_PYTHON`),
+и мастер первого запуска закрывал день у `--demo` / `--bench-*` (исправлено `wizard_on_first_run`).
+
 Остаётся владельцу (пункты 3, 5, 6, 8, 10 и живые части 4, 9): настоящий вход в Claude (`claude auth login`),
 настоящий sessionid и `session_check` против TradingView, TradingView Desktop (MSIX) с портом, мастер руками,
 обзор в реальную минуту окна с настоящим `claude`, перезагрузка.
