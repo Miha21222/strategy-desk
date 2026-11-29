@@ -343,6 +343,11 @@ pub struct Doc {
 const CHUNK_BLOCKS: usize = 8;
 
 impl Doc {
+    /// A whole text, parsed once (no cache): «Справка», update notes.
+    pub fn of(src: &str) -> Self {
+        Self::one(parse(src))
+    }
+
     fn one(blocks: Vec<Block>) -> Self {
         let mut chunks = Vec::with_capacity(blocks.len().div_ceil(CHUNK_BLOCKS));
         let mut it = blocks.into_iter().peekable();
@@ -683,7 +688,7 @@ fn code_block(ui: &mut Ui, p: &Palette, lang: &str, code: &str) {
             ui.horizontal(|ui| {
                 ui.label(crate::screen::kit::txt(lang, text::XS, p.fg_muted));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let id = ui.scope_id().with("copied");
+                    let id = ui.auto_id_with("copied");
                     let now = ui.input(|i| i.time);
                     let copied = ui
                         .ctx()
@@ -701,7 +706,7 @@ fn code_block(ui: &mut Ui, p: &Palette, lang: &str, code: &str) {
                 });
             });
             egui::ScrollArea::horizontal()
-                .id_salt(ui.scope_id().with("code"))
+                .id_salt(ui.auto_id_with("code"))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     let mut j = LayoutJob::default();
@@ -714,10 +719,10 @@ fn code_block(ui: &mut Ui, p: &Palette, lang: &str, code: &str) {
 
 fn table(ui: &mut Ui, p: &Palette, head: &[Vec<Span>], rows: &[Vec<Vec<Span>>]) {
     egui::ScrollArea::horizontal()
-        .id_salt(ui.scope_id().with("table"))
+        .id_salt(ui.auto_id_with("table"))
         .auto_shrink([false, true])
         .show(ui, |ui| {
-            egui::Grid::new(ui.scope_id().with("grid"))
+            egui::Grid::new(ui.auto_id_with("grid"))
                 .striped(true)
                 .spacing(egui::vec2(space::S8, space::S3))
                 .show(ui, |ui| {
