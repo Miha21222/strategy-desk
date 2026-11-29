@@ -25,8 +25,10 @@
   Release builds happen on the owner's PC with -Template owner. Nothing here uploads anything.
 
   Saved as UTF-8 WITH BOM: the template texts below are Russian, and Windows
-  PowerShell 5.1 reads a script without a BOM in the ANSI code page. The script
-  refuses to run if an editor dropped the BOM.
+  PowerShell 5.1 reads a script without a BOM in the ANSI code page. Without it,
+  5.1 usually cannot even parse this file (Cyrillic bytes 0x91-0x94 read as ANSI
+  are curly quotes, which PowerShell takes for real ones: seen in the release
+  smoke); a copy that does parse (or pwsh 7) is stopped by the check below.
 
 .EXAMPLE
   ./scripts/rust/build-installer.ps1                         # the release: 0.3.0 from rust/Cargo.toml

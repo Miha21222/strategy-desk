@@ -40,12 +40,30 @@ jobs:
           if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
             choco install nsis -y --no-progress
           }
-      - name: Build the installer (demo template; pins + uv lock --check inside)
-        shell: pwsh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The owner runs the release build in Windows PowerShell 5.1, so CI does
+      # too: `shell: powershell` is 5.1 on windows-latest, and every
+      # build-installer.ps1 below is a child `powershell -ExecutionPolicy Bypass
+      # -File ...`, the command line of docs/rust/SWITCHOVER.md.
+      - name: Vault template under Windows PowerShell 5.1 (synthetic owner vault, scrub refusal, BOM guard)
+        shell: powershell
+        run: |
+          & .\rust\packaging\smoke\check-template.ps1 -Shell powershell -Python python
+          exit $LASTEXITCODE
+      - name: Build the installer under Windows PowerShell 5.1 (demo template; pins + uv lock --check inside)
+        shell: powershell
         env:
           # Through the environment, never spliced into the script text.
           SD_VERSION: ${{ inputs.version }}
-        run: ./scripts/rust/build-installer.ps1 -Template demo -Version "$env:SD_VERSION" -Out release/rust
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts\rust\build-installer.ps1', '-Template', 'demo', '-Out', 'release/rust')
+          # 5.1 drops an empty string argument to a native command: pass -Version only when given.
+          if ($env:SD_VERSION) { $a += @('-Version', $env:SD_VERSION) }
+          & powershell @a
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         with:
           name: strategy-desk-installer-demo

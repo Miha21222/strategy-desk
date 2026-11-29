@@ -41,7 +41,7 @@
 - `include_dir` следит за файлами шаблона, но не за списком файлов в папке: добавленный или удалённый файл не пересобирает desk-app. `build-installer.ps1` трогает `vault_template.rs` перед сборкой.
 - `sha2` 0.11 не реализует `io::Write` для `Sha256` в нашей сборке фич: хэш считать циклом чтения, не `io::copy`.
 - Корневой `.gitignore` прячет любой `dist/` (вывод Electron): `rust/dist/` молча не попадает в git, поэтому файлы упаковки лежат в `rust/packaging/`.
-- Скрипты в `scripts/rust/*.ps1` — ASCII или UTF-8 с BOM: Windows PowerShell 5.1 читает файл без BOM в кодовой странице системы. `build-installer.ps1` — с BOM (в нём русские тексты шаблона vault) и сам отказывается работать, если редактор BOM потерял.
+- Скрипты в `scripts/rust/*.ps1` — ASCII или UTF-8 с BOM: Windows PowerShell 5.1 читает файл без BOM в кодовой странице системы. `build-installer.ps1` — с BOM (в нём русские тексты шаблона vault). Без BOM PowerShell 5.1 его обычно даже не разбирает, а копию, которая разобралась, останавливает проверка в начале скрипта; оба случая проверяет `rust/packaging/smoke/check-template.ps1` в `rust-release.yml`.
 
 ## Готово — это
 
