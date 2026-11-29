@@ -4,6 +4,6 @@ pub mod model;
 pub mod view;
 
 pub use model::{
-    prefs_of, to_commands, update_of, BlockReason, UpdateCommand, UpdatePrefs, UpdateState,
-    UpdateView,
+    has_update, prefs_of, to_commands, update_of, BlockReason, UpdateCommand, UpdatePrefs,
+    UpdateState, UpdateView,
 };

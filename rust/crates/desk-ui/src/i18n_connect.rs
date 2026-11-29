@@ -172,6 +172,31 @@ pub(crate) static CONNECT: &[(&str, &str)] = &[
     ("preflight.scheduler.legacy", "Остались задачи старого Desk: {list} · включи расписание заново, они уберутся"),
     ("preflight.scheduler.unregisterNote", "Убирает запуски Desk из Планировщика Windows · обзоры останутся только по кнопке"),
     ("preflight.fix.schedulerUnregister", "Убрать расписание"),
+    // desk-app: downloads (fetch.rs: the updater, the pinned uv for the runtime)
+    ("fetch.error.network", "Нет связи с сервером: {detail}"),
+    ("fetch.error.status", "Сервер ответил ошибкой: {detail}"),
+    ("fetch.error.io", "Файл не записался: {detail}"),
+    (
+        "fetch.error.hash",
+        "Скачанный файл не совпал с контрольной суммой · Desk его не взял, попробуй ещё раз",
+    ),
+    ("fetch.error.archive", "Архив не распаковался: {detail}"),
+    ("fetch.error.too_large", "Файл оказался больше ожидаемого · загрузка остановлена"),
+    // desk-app: the updater (update/mod.rs `keys`)
+    ("update.error.bad_answer", "GitHub ответил непонятно · попробуй позже"),
+    (
+        "update.error.no_checksum",
+        "У этой версии нет контрольной суммы · без неё Desk обновление не ставит",
+    ),
+    (
+        "update.error.not_installed",
+        "Этот Desk запущен не из установки · обновляется только установленный",
+    ),
+    ("update.error.launch", "Установщик не запустился: {detail}"),
+    (
+        "update.error.nothing_to_install",
+        "Нечего устанавливать · сначала скачай обновление",
+    ),
     // ---- stage 7: updates and the tray reminder
     ("upd.title", "Обновления"),
     ("upd.current", "Версия {v}"),

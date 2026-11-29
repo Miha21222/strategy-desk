@@ -311,12 +311,21 @@ pub fn task_status(p: &Palette, tv: &TaskState) -> (String, Color32) {
     match tv.ok {
         Some(true) => (t("conn.task.done").to_owned(), p.ok),
         Some(false) => {
-            let key = if tv.error_key.is_empty() {
-                "task.error.failed"
+            // A key with no Russian text yet still says something in words.
+            let known = !tv.error_key.is_empty() && t(&tv.error_key) != tv.error_key.as_str();
+            let (key, detail) = if known {
+                (tv.error_key.as_str(), tv.error_detail.clone())
+            } else if tv.error_key.is_empty() {
+                ("task.error.failed", tv.error_detail.clone())
             } else {
-                tv.error_key.as_str()
+                (
+                    "task.error.failed",
+                    format!("{} {}", tv.error_key, tv.error_detail)
+                        .trim()
+                        .to_owned(),
+                )
             };
-            let vars = BTreeMap::from([("detail".to_owned(), tv.error_detail.clone())]);
+            let vars = BTreeMap::from([("detail".to_owned(), detail)]);
             (say(key, &vars), p.err)
         }
         None => (String::new(), p.fg_muted),
@@ -327,4 +336,50 @@ pub fn task_status(p: &Palette, tv: &TaskState) -> (String, Color32) {
 pub fn dot(ui: &mut Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
     ui.painter().circle_filled(rect.center(), 4.5, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use desk_app::fetch::FetchError;
+
+    fn failed(key: &str, detail: &str) -> TaskState {
+        TaskState {
+            ok: Some(false),
+            error_key: key.into(),
+            error_detail: detail.into(),
+            ..TaskState::default()
+        }
+    }
+
+    #[test]
+    fn every_download_and_update_error_reads_as_words() {
+        let fetch = [
+            FetchError::Network("dns".into()),
+            FetchError::Status(404),
+            FetchError::Io("disk full".into()),
+            FetchError::Hash {
+                want: "a".into(),
+                got: "b".into(),
+            },
+            FetchError::Archive("bad zip".into()),
+            FetchError::TooLarge(1),
+        ];
+        let update = [
+            desk_app::update::keys::BAD_ANSWER,
+            desk_app::update::keys::NO_CHECKSUM,
+            desk_app::update::keys::NOT_INSTALLED,
+            desk_app::update::keys::LAUNCH,
+            desk_app::update::keys::NOTHING_TO_INSTALL,
+        ];
+        for k in fetch.iter().map(FetchError::key).chain(update) {
+            assert_ne!(t(k), k, "no Russian text for {k}");
+        }
+        // provision-runtime failing on the pinned uv download.
+        let p = Palette::light();
+        let (s, _) = task_status(&p, &failed("fetch.error.status", "404"));
+        assert_eq!(s, "Сервер ответил ошибкой: 404");
+        let (s, _) = task_status(&p, &failed("fetch.error.new_thing", "x"));
+        assert!(s.contains("fetch.error.new_thing x"), "{s}");
+    }
 }

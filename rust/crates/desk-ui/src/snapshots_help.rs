@@ -92,6 +92,7 @@ fn install_goes_out_when_ready_and_waits_when_blocked() {
     h.get_by_label("Установить и перезапустить").click();
     h.run();
     assert_eq!(h.state().update_sent, vec![UpdateCommand::InstallUpdate]);
+    assert!(h.state().sent.contains(&desk_app::Command::InstallUpdate));
 
     let blocked = UpdateState::Blocked {
         version: "0.3.1".into(),
@@ -105,6 +106,7 @@ fn install_goes_out_when_ready_and_waits_when_blocked() {
     b.click();
     h.run();
     assert!(h.state().update_sent.is_empty());
+    assert!(!h.state().sent.contains(&desk_app::Command::InstallUpdate));
 }
 
 #[test]
@@ -138,6 +140,11 @@ fn check_download_and_the_two_switches() {
             }),
         ]
     );
+    // The switch is saved with the rest of the settings.
+    let saved = h.state().sent.iter().any(
+        |c| matches!(c, desk_app::Command::SaveSettings(s) if s.tray_reminder && s.update_check),
+    );
+    assert!(saved);
 }
 
 #[test]

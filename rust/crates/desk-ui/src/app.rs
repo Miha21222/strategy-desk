@@ -230,19 +230,15 @@ impl DeskApp {
             Some(u) => Arc::clone(u),
             None => crate::update::update_of(&self.snap),
         };
-        let prefs = crate::update::prefs_of(&self.snap);
-        if self.seen_prefs != Some(prefs) {
-            self.seen_prefs = Some(prefs);
-            self.prefs = prefs;
-        }
     }
 
     fn send_update(&mut self, cmds: Vec<UpdateCommand>) {
         for c in cmds {
             if let UpdateCommand::SavePrefs(p) = &c {
                 self.prefs = *p;
+                self.refresh_conn();
             }
-            let out = crate::update::to_commands(&c);
+            let out = crate::update::to_commands(&c, &self.conn.settings);
             self.send(out);
             self.update_sent.push(c);
         }
@@ -315,6 +311,18 @@ impl DeskApp {
             s.theme = theme;
             s.scale = self.scale;
         }
+        // The update/tray switches: a change in the stored settings is
+        // taken; a pick here shows (and is saved with anything else) at once.
+        let stored = crate::update::prefs_of(&c.settings);
+        if self.seen_prefs != Some(stored) {
+            self.seen_prefs = Some(stored);
+            self.prefs = stored;
+        }
+        if crate::update::prefs_of(&c.settings) != self.prefs {
+            let s = std::sync::Arc::make_mut(&mut c.settings);
+            s.update_check = self.prefs.update_check;
+            s.tray_reminder = self.prefs.tray_reminder;
+        }
         self.conn = c;
     }
 
@@ -386,7 +394,7 @@ impl DeskApp {
                 let ev = sidebar(
                     ui,
                     &p,
-                    self.update.has_update(),
+                    crate::update::has_update(&self.update),
                     &mut self.chat,
                     &self.chats,
                     &self.conn,

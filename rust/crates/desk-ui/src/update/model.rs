@@ -1,73 +1,23 @@
-//! The update contract as the UI reads it (CONTRACTS, stage 7: Commands
-//! `CheckUpdate` / `DownloadUpdate` / `InstallUpdate`, `Snapshot::update`,
-//! `Settings::{update_check, tray_reminder}`).
-//!
-//! desk-app's half is being written next door, so the types are spelled out
-//! here, and this module is the ONE place that changes when it lands: the
-//! types become `pub use desk_app::…`, [`update_of`] / [`prefs_of`] read the
-//! snapshot and [`to_commands`] maps one to one.
+//! The update contract (CONTRACTS «Обновления (этап 7)»): desk-app's
+//! `UpdateView` in the snapshot, the three commands, and the two settings
+//! (`update_check`, `tray_reminder`) that go out with `SaveSettings`.
 
 use std::sync::Arc;
 
 use desk_app::{Command, Snapshot};
+use desk_core::settings::Settings;
 
-/// Why «Установить» waits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockReason {
-    ChatRunning,
-    TaskRunning,
-    ReviewRunning,
-}
+pub use desk_app::update::{UpdateBlock as BlockReason, UpdateState, UpdateView};
 
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum UpdateState {
-    #[default]
-    Idle,
-    Checking,
-    UpToDate,
-    Available {
-        version: String,
-        /// Markdown (the release notes).
-        notes: String,
-    },
-    Downloading {
-        version: String,
-        done: u64,
-        total: u64,
-    },
-    Ready {
-        version: String,
-    },
-    Blocked {
-        version: String,
-        reason: BlockReason,
-    },
-    Failed {
-        error_key: String,
-        detail: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct UpdateView {
-    pub state: UpdateState,
-    /// The running version.
-    pub current: String,
-    /// Unix ms of the last check; 0 = never.
-    pub checked_at: i64,
-}
-
-impl UpdateView {
-    /// A newer version is there (the sidebar's quiet badge).
-    pub fn has_update(&self) -> bool {
-        matches!(
-            self.state,
-            UpdateState::Available { .. }
-                | UpdateState::Downloading { .. }
-                | UpdateState::Ready { .. }
-                | UpdateState::Blocked { .. }
-        )
-    }
+/// A newer version is there (the sidebar's quiet badge).
+pub fn has_update(up: &UpdateView) -> bool {
+    matches!(
+        up.state,
+        UpdateState::Available { .. }
+            | UpdateState::Downloading { .. }
+            | UpdateState::Ready { .. }
+            | UpdateState::Blocked { .. }
+    )
 }
 
 /// `Settings::update_check` (default on) and `Settings::tray_reminder`
@@ -80,10 +30,7 @@ pub struct UpdatePrefs {
 
 impl Default for UpdatePrefs {
     fn default() -> Self {
-        Self {
-            update_check: true,
-            tray_reminder: false,
-        }
+        prefs_of(&Settings::default())
     }
 }
 
@@ -97,26 +44,66 @@ pub enum UpdateCommand {
     SavePrefs(UpdatePrefs),
 }
 
-/// The update state of a snapshot. Not in desk-app yet: «ещё не проверяли»
-/// with this build's version.
-pub fn update_of(_snap: &Snapshot) -> Arc<UpdateView> {
-    Arc::new(UpdateView {
-        current: env!("CARGO_PKG_VERSION").to_owned(),
-        ..UpdateView::default()
-    })
+/// The update state of a snapshot.
+pub fn update_of(snap: &Snapshot) -> Arc<UpdateView> {
+    Arc::clone(&snap.update)
 }
 
-/// The two settings of a snapshot (defaults until `Settings` has them).
-pub fn prefs_of(_snap: &Snapshot) -> UpdatePrefs {
-    UpdatePrefs::default()
+/// The two settings as stored.
+pub fn prefs_of(s: &Settings) -> UpdatePrefs {
+    UpdatePrefs {
+        update_check: s.update_check,
+        tray_reminder: s.tray_reminder,
+    }
 }
 
-/// The bridge: nothing in desk-app takes these yet; traced and dropped.
-pub fn to_commands(c: &UpdateCommand) -> Vec<Command> {
-    let what = format!("{c:?}");
-    crate::perf::trace::event(
-        "update_command_unwired",
-        &format!(", \"command\": {what:?}"),
-    );
-    Vec::new()
+/// Into desk-app's commands; the switches save the settings shown (`current`).
+pub fn to_commands(c: &UpdateCommand, current: &Settings) -> Vec<Command> {
+    vec![match c {
+        UpdateCommand::CheckUpdate => Command::CheckUpdate,
+        UpdateCommand::DownloadUpdate => Command::DownloadUpdate,
+        UpdateCommand::InstallUpdate => Command::InstallUpdate,
+        UpdateCommand::SavePrefs(p) => {
+            let mut s = current.clone();
+            s.update_check = p.update_check;
+            s.tray_reminder = p.tray_reminder;
+            Command::SaveSettings(Box::new(s))
+        }
+    }]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_switches_save_the_whole_settings() {
+        let s = Settings {
+            vault: Some("C:\\v".into()),
+            ..Settings::default()
+        };
+        let out = to_commands(
+            &UpdateCommand::SavePrefs(UpdatePrefs {
+                update_check: false,
+                tray_reminder: true,
+            }),
+            &s,
+        );
+        let [Command::SaveSettings(n)] = out.as_slice() else {
+            panic!("{out:?}")
+        };
+        assert!(!n.update_check && n.tray_reminder);
+        assert_eq!(n.vault, s.vault);
+        assert_eq!(
+            to_commands(&UpdateCommand::InstallUpdate, &s),
+            vec![Command::InstallUpdate]
+        );
+        assert_eq!(
+            UpdatePrefs::default(),
+            UpdatePrefs {
+                update_check: true,
+                tray_reminder: false
+            }
+        );
+    }
 }

@@ -52,5 +52,6 @@ egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }
 # Windows only: the desk ships for Windows, and rfd's Linux backends pull in
 # GTK or a D-Bus portal stack. Elsewhere the path is typed.
 rfd = { version = "0.15", default-features = false }
-# + the tray reminder (tray/win.rs): Shell_NotifyIconW, a hidden window, its menu.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+# + the tray reminder (tray/win.rs): Shell_NotifyIconW, a hidden window, its menu;
+# + main.rs: AttachConsole for the CLI paths of the GUI-subsystem release exe.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_Console"] }
