@@ -142,8 +142,17 @@ impl SpawnSpec {
     }
 }
 
-/// `provisionSpec` without the kb extra: `uv sync --frozen` into our venv.
-/// `None` in external mode (nothing to provision).
+/// The interpreter `uv sync` builds the venv with. Without a pin a fresh PC
+/// gets uv's NEWEST managed Python, and the lock is only good for what its
+/// wheels cover: on 2026-11-29 that was Python 3.15.2 against numba 0.67
+/// (wheels cp312–cp314, its setup.py refuses >= 3.15), so the very first
+/// provision on a clean Windows user failed (rust-e2e-windows.yml). Every
+/// binary package of tvmcp's uv.lock has win_amd64 wheels for 3.12–3.14.
+/// Raise it only together with a lock that has wheels for the new version.
+pub const PROVISION_PYTHON: &str = "3.13";
+
+/// `provisionSpec` without the kb extra: `uv sync --frozen` into our venv,
+/// with [`PROVISION_PYTHON`]. `None` in external mode (nothing to provision).
 pub fn provision_spec(paths: &RuntimePaths) -> Option<SpawnSpec> {
     let payload = paths.payload_dir.as_ref()?;
     Some(SpawnSpec {
@@ -153,6 +162,8 @@ pub fn provision_spec(paths: &RuntimePaths) -> Option<SpawnSpec> {
             "--frozen".into(),
             "--no-dev".into(),
             "--managed-python".into(),
+            "--python".into(),
+            PROVISION_PYTHON.into(),
             "--project".into(),
             payload.to_string_lossy().into_owned(),
         ],
@@ -330,6 +341,8 @@ mod tests {
                 "--frozen",
                 "--no-dev",
                 "--managed-python",
+                "--python",
+                "3.13",
                 "--project",
                 "/app/resources/tvmcp"
             ]
