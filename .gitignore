@@ -37,3 +37,6 @@ scripts/preview/out/
 rust/target/
 rust/target-wgpu/
 docs/rust/perf/inbox/
+
+# Artifacts of the fresh-Windows-user e2e run, downloaded with `gh run download`.
+/e2e-artifacts/
