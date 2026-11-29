@@ -137,6 +137,13 @@ pub struct Transcript { pub items: Vec<ChatItem> }       // User{text,at} | Assi
 - Хранение: `%APPDATA%\strategy-desk-rs\chats\<id>.json` (meta + transcript), атомарно; чтение старых чатов Electron — не нужно.
 - Один процесс `claude` на чат, `--resume <session_id>` при следующем запуске Desk; `busy` чат не принимает `Send` (UI блокирует).
 - Макро-чат и «Новый чат» — `macro_env` + `prompt/macro-review.md` / `prompt/ask.md` (через `include_str!`), cwd = vault, инструменты `MACRO_ALLOWED`.
+- **Окружение сессии — одно на всех** (29.11): `desk_app::session_env::build` даёт и безоконному `run`, и каждому чату
+  (обзор дня, «Пересобрать обзор», «+ Новый чат») один и тот же договор vault: `TV_SESSIONID` из хранилища секретов
+  (читается при каждом запуске процесса, регистрируется в редакторе журнала, только в окружении ребёнка),
+  `MACRO_PYTHON` + `Scripts` венва первым в PATH, `MACRO_CLAUDE`, `MACRO_VAULT`, `TV_CDP_URL`, `PYTHONIOENCODING`,
+  пути рантайма, `DISABLE_AUTOUPDATER`. Нет sessionid — чат всё равно стартует, журнал пишет warn
+  (`session env: no TradingView sessionid…`); `run` выходит с 1. Сменились cookie, порт CDP или рантайм — простаивающие
+  процессы чатов завершаются, следующий ход стартует с `--resume` и новым окружением.
 - Где взять `claude`: `DESK_CLAUDE_BIN`, затем `claude` в PATH; не нашли — `Notice{key:"chat.error.no_claude"}` (мастер настройки — этап 6).
 - Стрим: `TextDelta` дописывается в последний `Assistant{live:true}`; снимок обновляется не чаще 30 раз в секунду.
 

@@ -19,10 +19,11 @@ use desk_core::windows::WindowId;
 use crate::chat::launch::{find_claude, ClaudeLaunch, MACRO_PROMPT};
 use crate::claude::config::{AUTH_ENV_REMOVED, MACRO_ALLOWED, MACRO_DISALLOWED};
 use crate::claude::{DriverEvent, Translator};
-use crate::macro_env::{macro_env_vars, MacroEnvInput, Platform};
+use crate::macro_env::Platform;
 use crate::paths;
-use crate::runtime::{self, runtime_env, tools_python};
-use crate::secrets::{tv_session, SecretStore};
+use crate::runtime;
+use crate::secrets::SecretStore;
+use crate::session_env::{self, SessionEnvInput};
 use crate::settings_store::SettingsStore;
 use desk_core::schedule::due_window;
 
@@ -258,18 +259,29 @@ pub fn run(a: RunArgs<'_>) -> i32 {
         paths::exe_dir().as_deref(),
         &settings.tvmcp_path,
     );
-    let python = tools_python(&rt, &settings.tvmcp_path, Platform::host()).filter(|p| p.is_file());
     // Which store (Debug carries no value): a test store shows up in the log.
     log.line(&format!("secrets: {:?}", a.secrets));
-    let session = tv_session(a.secrets);
+    // The vault contract, the same builder a chat uses (session_env.rs).
+    let built = session_env::build(
+        &SessionEnvInput {
+            vault: &vault,
+            claude: &claude,
+            settings: &settings,
+            runtime: &rt,
+            secrets: a.secrets,
+            platform: Platform::host(),
+            base_path: session_env::process_path(),
+        },
+        &format!("run {}", a.window.as_str()),
+    );
     tracing::info!(
         payload = rt.payload_dir.is_some(),
-        python = ?python,
+        python = ?built.python,
         "run: runtime"
     );
-    tracing::info!(store = ?a.secrets, has_tv_session = session.is_some(), "run: secrets");
+    tracing::info!(store = ?a.secrets, has_tv_session = built.has_tv_session, "run: secrets");
     // A review without TradingView data is not a review (TEST_PLAN №18 I).
-    if session.is_none() {
+    if !built.has_tv_session {
         tracing::error!(store = ?a.secrets, "run: no TradingView sessionid stored");
         log.line("no TradingView sessionid in the Credential Manager: set it in the desk (wizard, step «Сессия»)");
         return 1;
@@ -285,19 +297,7 @@ pub fn run(a: RunArgs<'_>) -> i32 {
         }
     };
     tracing::info!("run: lock taken");
-    let mut env: BTreeMap<String, String> = macro_env_vars(&MacroEnvInput {
-        vault: vault.to_string_lossy().into_owned(),
-        python: python
-            .as_ref()
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        claude: claude.to_string_lossy().into_owned(),
-        session_id: session.clone(),
-        cdp_port: settings.cdp_port,
-        platform: Platform::host(),
-    });
-    env.extend(runtime_env(&rt));
-    env.insert("DISABLE_AUTOUPDATER".into(), "1".into());
+    let mut env: BTreeMap<String, String> = built.env;
     env.extend(launch.env.clone());
     // Keys only: the cookie never reaches the log.
     log.line(&format!(

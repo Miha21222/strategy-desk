@@ -44,7 +44,7 @@ impl Platform {
         }
     }
 
-    fn list_sep(self) -> char {
+    pub fn list_sep(self) -> char {
         match self {
             Platform::Windows => ';',
             Platform::Posix => ':',

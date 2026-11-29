@@ -110,6 +110,15 @@ impl Ops {
         )
     }
 
+    /// What a chat's vault contract is built from (`chat::launch::ChatEnv`).
+    pub fn chat_env(&self) -> crate::chat::launch::ChatEnv {
+        crate::chat::launch::ChatEnv {
+            settings: self.settings.clone(),
+            runtime: self.runtime.clone(),
+            secrets: Arc::clone(&self.secrets),
+        }
+    }
+
     pub fn has_tv_session(&self) -> bool {
         secrets::has_tv_session(self.secrets.as_ref())
     }
