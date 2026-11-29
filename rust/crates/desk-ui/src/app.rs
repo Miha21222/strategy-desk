@@ -25,6 +25,7 @@ use crate::screen::kit::{bold, txt};
 use crate::screen::shots::ShotTextures;
 use crate::screen::{self, ScreenEvent, ScreenState};
 use crate::theme::{self, space, text, Palette, SIDEBAR_WIDTH};
+use crate::update::{UpdateCommand, UpdatePrefs, UpdateView};
 
 /// The demo vault of the golden fixtures, found next to the sources: `--demo`
 /// is a developer's switch, the installed app has no fixtures.
@@ -78,6 +79,17 @@ pub struct DeskApp {
     /// is applied; a local pick wins until the next change).
     seen_look: Option<(connect::Theme, f32)>,
     cui: ConnUi,
+    help: crate::help::HelpImages,
+    /// Stage 7: the update block and the tray reminder.
+    update: Arc<UpdateView>,
+    update_override: Option<Arc<UpdateView>>,
+    /// The two update/tray settings as shown (a pick shows at once).
+    prefs: UpdatePrefs,
+    seen_prefs: Option<UpdatePrefs>,
+    notes: crate::update::view::NotesCache,
+    tray: crate::tray::Tray,
+    /// Update commands as they went out (tests; desk-app has none yet).
+    pub update_sent: Vec<UpdateCommand>,
     /// Last «window focused» probe (s of egui time), to debounce.
     focus_probe: Option<f64>,
     /// See `raw_input_hook`; `None` = the driver's limit.
@@ -154,6 +166,14 @@ impl DeskApp {
             conn_override: None,
             seen_look: None,
             cui: ConnUi::default(),
+            help: crate::help::HelpImages::default(),
+            update: Arc::default(),
+            update_override: None,
+            prefs: UpdatePrefs::default(),
+            seen_prefs: None,
+            notes: crate::update::view::NotesCache::default(),
+            tray: crate::tray::Tray::default(),
+            update_sent: Vec::new(),
             focus_probe: None,
             max_texture_side: Some(MAX_TEXTURE_SIDE),
             pending: None,
@@ -197,6 +217,57 @@ impl DeskApp {
     pub fn set_conn(&mut self, conn: ConnView) {
         self.conn_override = Some(conn);
         self.refresh_conn();
+    }
+
+    /// For tests: draw this update state instead of the snapshot's.
+    pub fn set_update(&mut self, up: UpdateView) {
+        self.update_override = Some(Arc::new(up));
+        self.refresh_update();
+    }
+
+    fn refresh_update(&mut self) {
+        self.update = match &self.update_override {
+            Some(u) => Arc::clone(u),
+            None => crate::update::update_of(&self.snap),
+        };
+        let prefs = crate::update::prefs_of(&self.snap);
+        if self.seen_prefs != Some(prefs) {
+            self.seen_prefs = Some(prefs);
+            self.prefs = prefs;
+        }
+    }
+
+    fn send_update(&mut self, cmds: Vec<UpdateCommand>) {
+        for c in cmds {
+            if let UpdateCommand::SavePrefs(p) = &c {
+                self.prefs = *p;
+            }
+            let out = crate::update::to_commands(&c);
+            self.send(out);
+            self.update_sent.push(c);
+        }
+    }
+
+    /// A tray event: bring the window up (on a day, for a reminder) or quit.
+    fn on_tray(&mut self, ctx: &egui::Context, ev: crate::tray::TrayEvent) {
+        use crate::tray::TrayEvent;
+        match ev {
+            TrayEvent::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            TrayEvent::Open | TrayEvent::OpenDay(..) => {
+                if let TrayEvent::OpenDay(date, win) = ev {
+                    self.chat.page = Page::Day;
+                    self.screen.go(date);
+                    self.screen.win = Some(win);
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
+    }
+
+    pub fn help_mut(&mut self) -> &mut crate::help::HelpImages {
+        &mut self.help
     }
 
     pub fn conn_ui_mut(&mut self) -> &mut ConnUi {
@@ -279,6 +350,7 @@ impl DeskApp {
         let p = Palette::of(ui);
         let mut actions = Vec::new();
         let mut conn_actions = Vec::new();
+        let mut update_cmds = Vec::new();
         self.chat.sync(&self.chats, &mut actions);
         let today = desk_core::windows::kyiv_now(self.clock.now()).date;
         if self.applied_look != (self.theme, self.scale) {
@@ -314,6 +386,7 @@ impl DeskApp {
                 let ev = sidebar(
                     ui,
                     &p,
+                    self.update.has_update(),
                     &mut self.chat,
                     &self.chats,
                     &self.conn,
@@ -332,6 +405,10 @@ impl DeskApp {
         let mut out = Vec::new();
         let mut events = Vec::new();
         let page = self.chat.page.clone();
+        if page != Page::Help {
+            // Leaving «Справка» gives its pictures back (GPU and driver memory).
+            self.help.release();
+        }
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.bg_chat).inner_margin(Margin {
                 left: space::S12 as i8,
@@ -344,6 +421,19 @@ impl DeskApp {
                     Page::Day => {}
                     Page::Chat(_) => {
                         actions.extend(chat_view::page(ui, &p, &mut self.chat, &self.chats));
+                        return;
+                    }
+                    Page::Help => {
+                        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                            ui.set_max_width(ui.available_width().min(SETTINGS_MAX_WIDTH));
+                            ui.spacing_mut().item_spacing.y = space::S6;
+                            let ev = crate::help::page(ui, &p, &mut self.help);
+                            if ev == Some(crate::help::HelpEvent::OpenWizard) {
+                                self.cui.wizard.step = 0;
+                                self.chat.page = Page::Wizard;
+                            }
+                            ui.add_space(40.0);
+                        });
                         return;
                     }
                     Page::Settings | Page::Wizard => {
@@ -361,6 +451,22 @@ impl DeskApp {
                                 if ev == Some(SettingsEvent::OpenWizard) {
                                     self.cui.wizard.step = 0;
                                     self.chat.page = Page::Wizard;
+                                }
+                                if self.cui.tab == SettingsTab::Settings {
+                                    crate::update::view::card(
+                                        ui,
+                                        &p,
+                                        &self.update,
+                                        self.prefs,
+                                        &mut self.notes,
+                                        &mut update_cmds,
+                                    );
+                                    crate::update::view::tray_card(
+                                        ui,
+                                        &p,
+                                        self.prefs,
+                                        &mut update_cmds,
+                                    );
                                 }
                             } else {
                                 let ev = connect::wizard::page(
@@ -411,6 +517,7 @@ impl DeskApp {
         }
         self.send_chat(actions);
         self.send_conn(conn_actions);
+        self.send_update(update_cmds);
         if self.applied_look != (self.theme, self.scale) {
             ui.ctx().request_repaint();
         }
@@ -464,6 +571,13 @@ impl eframe::App for DeskApp {
         }
         self.refresh_chats();
         self.refresh_conn();
+        self.refresh_update();
+        // The tray follows its setting; its events come back here.
+        let settings = Arc::clone(&self.snap.settings);
+        self.tray.sync(ctx, self.prefs.tray_reminder, &settings);
+        for ev in self.tray.poll() {
+            self.on_tray(ctx, ev);
+        }
         if let Some(perf) = &mut self.perf {
             perf.on_frame(ctx, frame);
         }
@@ -640,6 +754,7 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
 fn sidebar(
     ui: &mut Ui,
     p: &Palette,
+    update_badge: bool,
     chat: &mut ChatUi,
     chats: &ChatsView,
     conn: &ConnView,
@@ -654,7 +769,7 @@ fn sidebar(
     for (key, target) in [
         ("tabs.macro", Some(Page::Day)),
         ("tabs.settings", Some(Page::Settings)),
-        ("tabs.help", None),
+        ("desk.tab.help", Some(Page::Help)),
     ] {
         let on = target.as_ref() == Some(&chat.page);
         let fill = if on {
@@ -680,7 +795,21 @@ fn sidebar(
                 } else {
                     txt(t(key), text::BASE, color)
                 };
-                ui.label(label);
+                if update_badge && key == "tabs.settings" {
+                    // A quiet badge: a newer version is there (no popups).
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        crate::screen::kit::chip(
+                            ui,
+                            p,
+                            t("upd.badge"),
+                            crate::screen::kit::Tone::Neutral,
+                            text::XS,
+                        );
+                    });
+                } else {
+                    ui.label(label);
+                }
             })
             .response;
         match target {

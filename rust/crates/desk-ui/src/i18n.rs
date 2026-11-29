@@ -76,6 +76,14 @@ pub(crate) static THESIS: &[(&str, &str)] = &[
 /// Strings the TS desk does not have. Few, so a linear scan is fine.
 pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.soon", "Появится в следующих версиях"),
+    ("desk.tab.help", "Справка"),
+    ("desk.help.title", "Справка"),
+    (
+        "desk.help.intro",
+        "Как пользоваться Desk каждый день · установка и мастер — в полной инструкции на GitHub",
+    ),
+    ("desk.help.github", "Полная инструкция на GitHub"),
+    ("desk.help.animation", "Анимация — в инструкции на GitHub"),
     ("desk.chat.loading", "Загружаю разговор…"),
     ("desk.chat.creating", "Создаю чат…"),
     (
