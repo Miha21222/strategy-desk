@@ -552,9 +552,39 @@ impl DeskApp {
     }
 }
 
+/// Title bar + borders (x) and title bar + taskbar (y) the inner size must leave
+/// room for on a monitor of `monitor_size` points.
+const WINDOW_CHROME: egui::Vec2 = egui::vec2(16.0, 88.0);
+
+/// The inner size to switch to when `inner` does not fit `monitor`, else `None`.
+/// Never below the minimum the viewport allows (820×560).
+fn fit_to_monitor(inner: egui::Vec2, monitor: egui::Vec2) -> Option<egui::Vec2> {
+    let room = monitor - WINDOW_CHROME;
+    if inner.x <= room.x && inner.y <= room.y {
+        return None;
+    }
+    Some(inner.min(room).max(egui::vec2(820.0, 560.0)))
+}
+
 impl eframe::App for DeskApp {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.frames += 1;
+        if self.frames == 1 {
+            // 1280×860 does not fit a 1024×768 screen (seen on the e2e VM, and
+            // small laptops exist): shrink and re-centre once, on the first frame.
+            let (inner, monitor) = ctx.input(|i| {
+                let v = i.viewport();
+                (v.inner_rect.map(|r| r.size()), v.monitor_size)
+            });
+            if let (Some(inner), Some(monitor)) = (inner, monitor) {
+                if let Some(size) = fit_to_monitor(inner, monitor) {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                    let at = ((monitor - size - egui::vec2(0.0, WINDOW_CHROME.y)) * 0.5)
+                        .max(egui::Vec2::ZERO);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at.to_pos2()));
+                }
+            }
+        }
         if self.frames == 2 {
             if let Some(v) = self.late_start.take() {
                 self.pending = Some(start_app_async(v));
@@ -976,5 +1006,32 @@ mod tests {
             .with_ymd_and_hms(2026, 11, 26, 9, 15, 0)
             .unwrap();
         assert_eq!(until_next_minute(t), Duration::from_millis(60_050));
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::fit_to_monitor;
+    use eframe::egui::vec2;
+
+    #[test]
+    fn the_default_window_shrinks_on_a_small_screen_only() {
+        assert_eq!(
+            fit_to_monitor(vec2(1280.0, 860.0), vec2(1920.0, 1080.0)),
+            None
+        );
+        assert_eq!(
+            fit_to_monitor(vec2(1280.0, 860.0), vec2(1024.0, 768.0)),
+            Some(vec2(1008.0, 680.0))
+        );
+        assert_eq!(
+            fit_to_monitor(vec2(1280.0, 860.0), vec2(1366.0, 768.0)),
+            Some(vec2(1280.0, 680.0))
+        );
+        // Never under the viewport's minimum.
+        assert_eq!(
+            fit_to_monitor(vec2(1280.0, 860.0), vec2(800.0, 600.0)),
+            Some(vec2(820.0, 560.0))
+        );
     }
 }
