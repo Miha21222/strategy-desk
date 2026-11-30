@@ -118,7 +118,12 @@ impl From<ReportError> for ReportState {
 }
 
 /// The Worker's address from pins.toml; empty = this build has none.
+/// Unit tests never see it: a test that sends would mail the owner from CI
+/// (the address is real since 0.4.0); `send` is tested with a fake `Http`.
 pub fn report_url() -> Option<&'static str> {
+    if cfg!(test) {
+        return None;
+    }
     crate::pins::get("report_url").filter(|u| u.starts_with("https://"))
 }
 
@@ -1063,8 +1068,10 @@ mod tests {
 
     #[test]
     fn this_build_names_a_relay_or_none() {
-        // pins.toml ships `report_url = ""` until the owner deploys the Worker.
+        // pins.toml names the owner's Worker (or "" in a build without one);
+        // unit tests never see it, so no test can mail the owner.
         assert!(crate::pins::get("report_url").is_some(), "the key exists");
-        assert_eq!(report_configured(), report_url().is_some());
+        assert_eq!(report_url(), None);
+        assert!(!report_configured());
     }
 }

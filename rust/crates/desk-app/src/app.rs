@@ -1617,16 +1617,15 @@ mod tests {
         let s = wait_until(&app, "send refused", |s| {
             matches!(s.report.state, ReportState::Failed { .. })
         });
-        // This build has no relay address (pins.toml ships it empty).
-        if !crate::report::report_configured() {
-            assert_eq!(
-                s.report.state,
-                ReportState::Failed {
-                    error_key: "report.error.not_configured".into(),
-                    detail: String::new()
-                }
-            );
-        }
+        // Unit tests never see the relay address (report_url), so nothing is mailed.
+        assert!(!crate::report::report_configured());
+        assert_eq!(
+            s.report.state,
+            ReportState::Failed {
+                error_key: "report.error.not_configured".into(),
+                detail: String::new()
+            }
+        );
         let d = tempfile::tempdir().unwrap();
         let to = d.path().join("report.zip");
         app.send(Command::SaveBugReport(Box::new(r), to.clone()));
