@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/desk-core", "crates/desk-app", "crates/desk-ui", "crates/desk-bench"]
 
 [workspace.package]
-version = "0.3.3"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.95"
 license = "UNLICENSED"

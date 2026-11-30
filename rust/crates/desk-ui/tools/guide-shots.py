@@ -25,7 +25,7 @@ CROPS = {
     "06-settings.png": ("conn_light_settings.png", (308, 8, 1272, 1000)),
     "07-diag.png": ("conn_light_diag.png", (8, 8, 1272, 920)),
     "08-wizard.png": ("conn_light_wizard_vault.png", (308, 8, 1272, 440)),
-    "09-tvfix.png": ("tvfix_light_failed.png", (8, 8, 712, 242)),
+    "09-tvfix.png": ("tvfix_light_failed.png", (8, 8, 712, 292)),
     "10-report.png": ("report_light.png", (314, 123, 966, 777)),
 }
 

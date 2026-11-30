@@ -446,7 +446,7 @@ fn ladder_snapshots() {
     for theme in [Theme::Dark, Theme::Light] {
         for (name, v) in ladders() {
             let mut h = Harness::builder()
-                .with_size(egui::vec2(720.0, 250.0))
+                .with_size(egui::vec2(720.0, 300.0))
                 .with_theme(theme)
                 .with_context_setup(crate::snapshots::setup)
                 .build_ui_state(
