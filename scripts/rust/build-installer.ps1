@@ -127,6 +127,13 @@ $Rewrites = @{
     )
 }
 
+# The same for the notes, keyed by their prefix (a note's title may change, its number does not).
+$NoteRewrites = @{
+    '20 - ' = @(
+        , @('В журнале сделок Notion и в индикаторе IB Setups', 'В журнале сделок и в индикаторе IB Setups')
+    )
+}
+
 # Scrub: a hit in any output file fails the build (path:line is printed). .NET regexes,
 # case-sensitive unless (?i).
 $Scrub = @(
@@ -238,10 +245,15 @@ function TplWriteText([string] $out, [string] $rel, [string] $text) { TplWriteBy
 
 function TplCopyFile([string] $src, [string] $out, [string] $rel) {
     $bytes = [IO.File]::ReadAllBytes((TplMust $src $rel))
-    if ($Rewrites.ContainsKey($rel)) {
+    $rules = @()
+    if ($Rewrites.ContainsKey($rel)) { $rules += $Rewrites[$rel] }
+    foreach ($prefix in $NoteRewrites.Keys) {
+        if ($rel.StartsWith($prefix, [StringComparison]::Ordinal)) { $rules += $NoteRewrites[$prefix] }
+    }
+    if ($rules.Count -gt 0) {
         # GetString keeps a BOM as U+FEFF and GetBytes writes it back: bytes in = bytes out.
         $s = $utf8.GetString($bytes)
-        foreach ($rule in $Rewrites[$rel]) {
+        foreach ($rule in $rules) {
             if (-not $s.Contains($rule[0])) { Die "vault template: ${rel}: expected text for rewrite not found: $($rule[0])" }
             $s = $s.Replace($rule[0], $rule[1])
         }

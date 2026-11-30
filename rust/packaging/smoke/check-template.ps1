@@ -9,7 +9,7 @@
   over synthetic owner-shaped vaults from make-owner-vault.py (nothing real):
 
     1. -Template owner -TemplateOnly -VaultSrc <vault>: exit 0, and every staged
-       file byte-identical to owner-template.sha256 (what the Node original staged
+       file byte-identical to owner-template.sha256 (what the Node original staged; note 20 differs by the one Notion rewrite added in 0.3.0,
        from the same vault), no extra file, template.json version 3 with the same
        file list and an mtime stamp (the vault is no git repository).
     2. the same over a vault with a planted scrub hit: exit 1, "scrub hit".

@@ -45,7 +45,7 @@ def main() -> int:
     w(".claude/skills/macro-review/SKILL.md", "# macro-review\n\nОбзор окна → стрелка.\n")
     for f in ["SKILL.md", "LICENSE", "ru.md", "glossary.md"]:
         w(".claude/skills/humanizer/" + f, f"# {f}\nТекст «humanizer» — один.\n")
-    w("20 - Правила IB.md", "# Правила\n")
+    w("20 - Правила IB.md", "# Правила\n\nВ журнале сделок Notion и в индикаторе IB Setups этот чек-лист разложен на галочки.\n")
     w("22 - Шкала.md", "# Шкала\n", bom=True)
     w("23 - Strategy Desk.md", "# Desk\r\nстрока\r\n")
     w("21 - other.md", "not copied\n")
