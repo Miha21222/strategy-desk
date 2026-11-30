@@ -122,7 +122,10 @@ pub fn check_row(
         Some(Fix::Task(id)) => conn.task(*id).map(|t| (*id, t)),
         _ => None,
     };
-    let busy = task.is_some_and(|(_, t)| t.running);
+    // The TradingView row carries the ladder (`Fix::TvAuto`): its box sits
+    // under the row, and «Исправить» waits while it runs or asks.
+    let ladder = c.id == CheckId::Tradingview;
+    let busy = task.is_some_and(|(_, t)| t.running) || (ladder && crate::tvfix::busy(&conn.tvfix));
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S5;
         ui.add_sized(
@@ -148,6 +151,13 @@ pub fn check_row(
             kit::para(ui, txt(detail(c), text::MD, p.fg_muted));
             if let (true, Some(note)) = (problem, &c.note_key) {
                 kit::para(ui, txt(t(note), text::SM, p.fg_muted));
+            }
+            if ladder && crate::tvfix::active(&conn.tvfix) {
+                if let Some(crate::tvfix::TvFixEvent::Report(ctx)) =
+                    crate::tvfix::ladder(ui, p, &conn.tvfix, out)
+                {
+                    st.report = Some(*ctx);
+                }
             }
             if let (
                 true,
@@ -194,9 +204,12 @@ fn run_fix(
                 .request_repaint_after(std::time::Duration::from_secs(3));
         }
         Fix::LaunchTradingView => out.push(Command::LaunchTradingView),
-        // 0.4.0 (desk-app lane, minimal so the workspace builds): the ladder's
-        // screen is the UI agent's (CONTRACTS «Автоисправление TradingView»).
-        Fix::TvAuto => out.push(Command::FixTradingView),
+        // The ladder (CONTRACTS «Автоисправление TradingView»); its box is
+        // drawn under the row from `Snapshot::tv_fix`.
+        Fix::TvAuto => {
+            tracing::info!(target: "desk_ui::action", "tvfix: fix pressed");
+            out.push(Command::FixTradingView)
+        }
         Fix::PickFolder => {
             if let Some(field) = desk_core::wizard::pick_field(id) {
                 st.pick_folder(field);

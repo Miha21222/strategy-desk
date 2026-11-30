@@ -61,6 +61,8 @@ pub struct ConnUi {
     pub picker: Option<(PickField, mpsc::Receiver<Option<PathBuf>>)>,
     /// The wizard opened by itself once already this session.
     pub wizard_shown: bool,
+    /// «Сообщить об ошибке» under a failed ladder: open the dialog with this.
+    pub report: Option<crate::report::BugContext>,
 }
 
 impl ConnUi {

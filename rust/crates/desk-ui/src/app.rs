@@ -92,6 +92,12 @@ pub struct DeskApp {
     pub update_sent: Vec<UpdateCommand>,
     /// The work journal: what changed from frame to frame, and the card.
     journal: crate::journal::Observer,
+    /// The TradingView ladder and the report: desk-app's (or a test's) state
+    /// and the dialog.
+    tvfix_override: Option<Arc<crate::tvfix::TvFixView>>,
+    report: Arc<crate::report::ReportView>,
+    report_override: Option<Arc<crate::report::ReportView>>,
+    report_ui: crate::report::ReportUi,
     /// The journal's folder, for the card (`None` in tests).
     journal_dir: Option<PathBuf>,
     /// «Подробный журнал» as shown: a pick shows at once, the stored
@@ -189,6 +195,10 @@ impl DeskApp {
             tray: crate::tray::Tray::default(),
             update_sent: Vec::new(),
             journal: crate::journal::Observer::default(),
+            tvfix_override: None,
+            report: Arc::default(),
+            report_override: None,
+            report_ui: crate::report::ReportUi::new(crate::report::report_configured()),
             journal_dir: None,
             journal_detailed: true,
             seen_journal_detailed: None,
@@ -262,6 +272,48 @@ impl DeskApp {
             self.send(out);
             self.update_sent.push(c);
         }
+    }
+
+    /// For tests: draw this TradingView ladder instead of the snapshot's.
+    pub fn set_tvfix(&mut self, v: crate::tvfix::TvFixView) {
+        self.tvfix_override = Some(Arc::new(v));
+        self.refresh_conn();
+    }
+
+    /// For tests: this report state instead of the snapshot's.
+    pub fn set_report(&mut self, v: crate::report::ReportView) {
+        self.report_override = Some(Arc::new(v));
+        self.refresh_report();
+    }
+
+    pub fn report_ui_mut(&mut self) -> &mut crate::report::ReportUi {
+        &mut self.report_ui
+    }
+
+    fn refresh_report(&mut self) {
+        self.report = match &self.report_override {
+            Some(r) => Arc::clone(r),
+            None => crate::report::report_of(&self.snap),
+        };
+    }
+
+    fn on_report(&mut self, events: Vec<crate::report::ReportEvent>) {
+        use crate::report::ReportEvent;
+        for e in events {
+            match e {
+                ReportEvent::Send(r) => self.send(vec![Command::SendBugReport(Box::new(r))]),
+                ReportEvent::Save(r, path) => {
+                    self.send(vec![Command::SaveBugReport(Box::new(r), path)])
+                }
+                ReportEvent::OpenFolder(dir) => open_in_system(&dir),
+                ReportEvent::Closed => {}
+            }
+        }
+    }
+
+    /// For tests: whether this build may send (`report_configured()`).
+    pub fn set_report_configured(&mut self, on: bool) {
+        self.report_ui.configured = on;
     }
 
     /// For tests: the folder the journal card names.
@@ -394,6 +446,9 @@ impl DeskApp {
             Some(c) => c.clone(),
             None => connect::conn_of(&self.snap, today),
         };
+        if let Some(v) = &self.tvfix_override {
+            c.tvfix = Arc::clone(v);
+        }
         let look = (c.settings.theme, c.settings.scale);
         if self.seen_look != Some(look) {
             self.seen_look = Some(look);
@@ -548,9 +603,15 @@ impl DeskApp {
                             ui.set_max_width(ui.available_width().min(SETTINGS_MAX_WIDTH));
                             ui.spacing_mut().item_spacing.y = space::S6;
                             let ev = crate::help::page(ui, &p, &mut self.help);
-                            if ev == Some(crate::help::HelpEvent::OpenWizard) {
-                                self.cui.wizard.step = 0;
-                                self.chat.page = Page::Wizard;
+                            match ev {
+                                Some(crate::help::HelpEvent::OpenWizard) => {
+                                    self.cui.wizard.step = 0;
+                                    self.chat.page = Page::Wizard;
+                                }
+                                Some(crate::help::HelpEvent::Report) => {
+                                    self.report_ui.open("help", None)
+                                }
+                                None => {}
                             }
                             ui.add_space(40.0);
                         });
@@ -592,6 +653,9 @@ impl DeskApp {
                                         detailed: self.conn.settings.journal_detailed,
                                     };
                                     journal_ev = crate::journal::card::card(ui, &p, &v);
+                                    if report_card(ui, &p) {
+                                        self.report_ui.open("settings", None);
+                                    }
                                 }
                             } else {
                                 let ev = connect::wizard::page(
@@ -640,6 +704,18 @@ impl DeskApp {
                 ScreenEvent::OpenChat(id) => self.chat.open(&id, &mut actions),
             }
         }
+        if let Some(ctx) = self.cui.report.take() {
+            self.report_ui.open("tvfix", Some(ctx));
+        }
+        if let Some((text, key)) = self.screen.report.take() {
+            // An error on the day: its words, its key, and room for the rest.
+            let subject = text.chars().take(80).collect();
+            let body = format!("{text}\n({key})\n\n{}", t("report.draftTail"));
+            self.report_ui.open_text("toast", subject, body, None);
+        }
+        let report = Arc::clone(&self.report);
+        let ev = crate::report::dialog(ui, &p, &mut self.report_ui, &report);
+        self.on_report(ev);
         self.send_chat(actions);
         self.send_conn(conn_actions);
         self.send_update(update_cmds);
@@ -759,8 +835,10 @@ impl eframe::App for DeskApp {
         self.refresh_chats();
         self.refresh_conn();
         self.refresh_update();
+        self.refresh_report();
         let seen = self.journal_seen();
         self.journal.after(seen, &self.snap, &self.chats);
+        self.journal.fixes(&self.conn.tvfix, &self.report);
         // The tray follows its setting; its events come back here.
         let settings = Arc::clone(&self.snap.settings);
         self.tray.sync(ctx, self.prefs.tray_reminder, &settings);
@@ -953,6 +1031,7 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
             app.perf = perf;
             app.bench = bench;
             app.journal_dir = journal_dir();
+            app.report_ui.dir = desk_app::paths::data_dir(None).map(|d| d.join("reports"));
             if autochat {
                 let text = std::env::var("DESK_BENCH_AUTOCHAT_TEXT")
                     .ok()
@@ -964,6 +1043,24 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!("could not open the window: {e}"))
+}
+
+/// «Настройки → Сообщить об ошибке»; `true` = open the dialog.
+fn report_card(ui: &mut Ui, p: &Palette) -> bool {
+    let mut open = false;
+    crate::screen::kit::card(
+        ui,
+        p,
+        Some(t("report.open")),
+        crate::screen::kit::CardKind::Plain,
+        |ui| {
+            crate::screen::kit::para(ui, txt(t("report.cardHint"), text::MD, p.fg_muted));
+            if crate::screen::kit::button(ui, p, t("report.open"), false, true).clicked() {
+                open = true;
+            }
+        },
+    );
+    open
 }
 
 // ---------------------------------------------------------------- sidebar

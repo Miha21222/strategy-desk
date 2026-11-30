@@ -15,10 +15,12 @@ mod i18n_ru;
 pub mod journal;
 pub mod opts;
 pub mod perf;
+pub mod report;
 pub mod screen;
 pub mod settings;
 pub mod theme;
 pub mod tray;
+pub mod tvfix;
 pub mod update;
 
 // The pixel snapshots run on Linux only (the font rasteriser differs elsewhere), so
@@ -33,6 +35,9 @@ mod snapshots_chat;
 #[cfg(test)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 mod snapshots_connect;
+#[cfg(test)]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
+mod snapshots_fixes;
 #[cfg(test)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 mod snapshots_help;

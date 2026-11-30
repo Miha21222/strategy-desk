@@ -157,7 +157,7 @@ pub(crate) fn sample_conn() -> ConnView {
                 Fail,
                 "preflight.tv.notRunning",
                 &[],
-                Some(Fix::LaunchTradingView),
+                Some(Fix::TvAuto),
             ),
             check(
                 CheckId::Cdp,
@@ -181,6 +181,7 @@ pub(crate) fn sample_conn() -> ConnView {
         first_run: false,
         has_tv_session: false,
         today: NaiveDate::from_ymd_opt(2026, 10, 26).unwrap(),
+        tvfix: Arc::default(),
     }
 }
 

@@ -27,6 +27,8 @@ pub struct ConnView {
     pub has_tv_session: bool,
     /// Today on the Kyiv clock: the schedule shows its runs' times for it.
     pub today: NaiveDate,
+    /// The TradingView ladder («Исправить» on its row).
+    pub tvfix: Arc<crate::tvfix::TvFixView>,
 }
 
 impl ConnView {
@@ -69,6 +71,7 @@ pub fn conn_of(snap: &Snapshot, today: NaiveDate) -> ConnView {
         first_run: snap.first_run,
         has_tv_session: snap.has_tv_session,
         today,
+        tvfix: crate::tvfix::tvfix_of(snap),
     }
 }
 
