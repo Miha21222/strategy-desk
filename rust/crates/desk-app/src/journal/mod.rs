@@ -38,7 +38,7 @@ use tracing_subscriber::layer::SubscriberExt;
 
 pub use files::{file_name, parse_name, Parsed, Previous, CAP_BYTES, KEEP_DAYS};
 pub use line::{format_line, ts_now, JournalLayer};
-pub use redact::{redact, set_secrets, MASK};
+pub use redact::{redact, secrets, set_secrets, MASK};
 
 /// Which process this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +211,60 @@ pub fn end_process(reason: &str) {
     if let Some(e) = GLOBAL.get() {
         e.end(reason);
     }
+}
+
+/// Write out everything this process logged so far (≤ 3 s); false without a journal.
+pub fn flush_global() -> bool {
+    GLOBAL
+        .get()
+        .and_then(|e| e.sink.as_ref())
+        .is_some_and(|s| s.flush(Duration::from_secs(3)))
+}
+
+/// The journal file of the session before `current`, of the same kind.
+pub fn previous_file(current: &Path) -> Option<PathBuf> {
+    let name = current.file_name()?.to_str()?;
+    let kind = parse_name(name)?.prefix;
+    let all = files::list(current.parent()?);
+    files::previous(&all, kind, name, &|_| false).map(|p| current.with_file_name(p.file))
+}
+
+/// The last `n` lines of this session's file, each through the redactor
+/// (for a bug report's excerpt). Empty without a journal.
+pub fn session_tail(n: usize) -> Vec<String> {
+    flush_global();
+    let Some(p) = current_file() else {
+        return Vec::new();
+    };
+    tail_lines(&p, n, 512 * 1024)
+}
+
+/// The last `n` lines of `p` (reading at most `max` bytes of its end),
+/// redacted again: the registry may know a secret now that it did not know
+/// when the line was written.
+pub fn tail_lines(p: &Path, n: usize, max: u64) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = std::fs::File::open(p) else {
+        return Vec::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let from = len.saturating_sub(max);
+    if f.seek(SeekFrom::Start(from)).is_err() {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if from > 0 && !lines.is_empty() {
+        lines.remove(0); // cut in the middle
+    }
+    let secrets = redact::secrets();
+    let skip = lines.len().saturating_sub(n);
+    lines[skip..]
+        .iter()
+        .map(|l| redact::redact(l, &secrets).into_owned())
+        .collect()
 }
 
 /// Ends the session: `session_end {reason, uptime_s}` and a flush to disk.

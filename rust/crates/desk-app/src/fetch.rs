@@ -72,6 +72,18 @@ pub trait Http: Send + Sync {
         out: &mut dyn Write,
         progress: Progress<'_>,
     ) -> Result<u64, FetchError>;
+    /// One POST of a whole body (the bug report); the answer, at most
+    /// `limit` bytes. `timeout` covers the whole exchange.
+    fn post(
+        &self,
+        _url: &str,
+        _headers: &[(&str, &str)],
+        _body: Vec<u8>,
+        _limit: u64,
+        _timeout: Duration,
+    ) -> Result<Vec<u8>, FetchError> {
+        Err(FetchError::Network("POST is not supported here".into()))
+    }
 }
 
 /// Who we say we are. GitHub's API refuses a request without a User-Agent;
@@ -133,6 +145,40 @@ impl UreqHttp {
 }
 
 impl Http for UreqHttp {
+    fn post(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+        limit: u64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, FetchError> {
+        let mut req = self
+            .agent
+            .post(url)
+            .config()
+            .timeout_global(Some(timeout))
+            .build();
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let mut resp = req.send(&body[..]).map_err(|e| match e {
+            ureq::Error::StatusCode(c) => FetchError::Status(c),
+            ureq::Error::Io(e) => FetchError::Network(e.to_string()),
+            other => FetchError::Network(other.to_string()),
+        })?;
+        let mut buf = Vec::new();
+        resp.body_mut()
+            .as_reader()
+            .take(limit + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| FetchError::Network(e.to_string()))?;
+        if buf.len() as u64 > limit {
+            return Err(FetchError::TooLarge(limit));
+        }
+        Ok(buf)
+    }
+
     fn get(&self, url: &str, accept: &str, limit: u64) -> Result<Vec<u8>, FetchError> {
         let mut resp = self.call(url, accept)?;
         let mut buf = Vec::new();
@@ -386,6 +432,17 @@ impl LazyHttp {
 }
 
 impl Http for LazyHttp {
+    fn post(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+        limit: u64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, FetchError> {
+        self.inner().post(url, headers, body, limit, timeout)
+    }
+
     fn get(&self, url: &str, accept: &str, limit: u64) -> Result<Vec<u8>, FetchError> {
         self.inner().get(url, accept, limit)
     }
@@ -412,6 +469,9 @@ pub fn default_http() -> Arc<dyn Http> {
 pub struct FakeHttp {
     pub routes: std::sync::Mutex<std::collections::HashMap<String, Result<Vec<u8>, FetchError>>>,
     pub calls: std::sync::Mutex<Vec<String>>,
+    /// Every POST: url, headers, body.
+    #[allow(clippy::type_complexity)]
+    pub posts: std::sync::Mutex<Vec<(String, Vec<(String, String)>, Vec<u8>)>>,
 }
 
 impl FakeHttp {
@@ -441,6 +501,26 @@ impl FakeHttp {
 }
 
 impl Http for FakeHttp {
+    /// Answered from the route `POST <url>`.
+    fn post(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+        _limit: u64,
+        _timeout: Duration,
+    ) -> Result<Vec<u8>, FetchError> {
+        self.posts.lock().unwrap_or_else(|e| e.into_inner()).push((
+            url.to_string(),
+            headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            body,
+        ));
+        self.answer(&format!("POST {url}"))
+    }
+
     fn get(&self, url: &str, _accept: &str, limit: u64) -> Result<Vec<u8>, FetchError> {
         let b = self.answer(url)?;
         if b.len() as u64 > limit {

@@ -102,6 +102,16 @@ pub enum Command {
     /// Start the downloaded installer and end the desk, unless a chat turn, a
     /// task or a scheduled review is running (then `UpdateState::Blocked`).
     InstallUpdate,
+    /// «Автоисправление TradingView» (0.4.0): the ladder of `tv_fix`.
+    FixTradingView,
+    /// The owner's answer to `TvFixState::NeedsConfirm`.
+    TvFixConfirm(bool),
+    /// A page in the default browser, allowlist only (`open_url`).
+    OpenUrl(String),
+    /// «Отчёт об ошибке»: one POST to the relay (`report`).
+    SendBugReport(Box<crate::report::BugReport>),
+    /// The same report as a zip at the chosen path.
+    SaveBugReport(Box<crate::report::BugReport>, PathBuf),
 }
 
 impl Command {
@@ -130,6 +140,11 @@ impl Command {
             Command::CheckUpdate => "CheckUpdate",
             Command::DownloadUpdate => "DownloadUpdate",
             Command::InstallUpdate => "InstallUpdate",
+            Command::FixTradingView => "FixTradingView",
+            Command::TvFixConfirm(_) => "TvFixConfirm",
+            Command::OpenUrl(_) => "OpenUrl",
+            Command::SendBugReport(_) => "SendBugReport",
+            Command::SaveBugReport(..) => "SaveBugReport",
         }
     }
 
@@ -165,6 +180,18 @@ impl Command {
             }
             Command::SetTvSession(v) => format!("len={}", v.trim().chars().count()),
             Command::SkipStep(id) => format!("step={id:?}"),
+            Command::TvFixConfirm(yes) => format!("yes={yes}"),
+            Command::OpenUrl(u) => format!("url={u}"),
+            // Sizes and switches only: never the owner's text.
+            Command::SendBugReport(r) | Command::SaveBugReport(r, _) => format!(
+                "subject_len={} body_len={} reply_to={} screenshots={} journal={} context={}",
+                r.subject.chars().count(),
+                r.body.chars().count(),
+                r.reply_to.as_deref().is_some_and(|a| !a.trim().is_empty()),
+                r.screenshots.len(),
+                r.include_journal,
+                r.context.is_some()
+            ),
             _ => String::new(),
         }
     }
@@ -223,6 +250,10 @@ pub struct Snapshot {
     pub has_tv_session: bool,
     /// The updater (stage 7, CONTRACTS «Обновления»).
     pub update: Arc<UpdateView>,
+    /// «Автоисправление TradingView» (0.4.0).
+    pub tv_fix: Arc<crate::tv_fix::TvFixView>,
+    /// «Отчёт об ошибке» (0.4.0).
+    pub report: Arc<crate::report::ReportView>,
     pub errors: Arc<Vec<UserError>>,
     /// Bumps on every change.
     pub rev: u64,
@@ -244,6 +275,8 @@ impl Default for Snapshot {
             first_run: false,
             has_tv_session: false,
             update: Arc::default(),
+            tv_fix: Arc::default(),
+            report: Arc::default(),
             errors: Arc::default(),
             rev: 0,
         }
@@ -426,6 +459,8 @@ enum Msg {
     Task(TaskEvent),
     TvLaunched(Result<Launched, LaunchError>),
     Update(UpdateEvent),
+    TvFix(crate::tv_fix::TvFixEvent),
+    Report(crate::report::ReportState),
     /// A watcher's report; `gen` names the vault it watched.
     Changed(u64, Changed),
 }
@@ -498,6 +533,7 @@ impl AppHandle {
             keys: HashSet::new(),
             errors: Vec::new(),
             errors_total: 0,
+            tv_fix_answers: None,
         };
         let thread = std::thread::Builder::new()
             .name("desk-app".into())
@@ -584,6 +620,8 @@ struct Actor {
     errors: Vec<UserError>,
     /// Every error ever pushed (the list above is capped): a command's outcome.
     errors_total: u64,
+    /// The running auto-fix ladder's answer channel (`TvFixConfirm`).
+    tv_fix_answers: Option<mpsc::UnboundedSender<bool>>,
 }
 
 impl Actor {
@@ -651,6 +689,25 @@ impl Actor {
                     Some(Msg::Preflight(checks, at)) => self.on_preflight(checks, at),
                     Some(Msg::Task(ev)) => self.on_task(ev),
                     Some(Msg::Update(ev)) => self.on_update(ev),
+                    Some(Msg::TvFix(crate::tv_fix::TvFixEvent::View(v))) => {
+                        let done = !v.state.busy();
+                        let v = Arc::new(v);
+                        self.shared.publish(|s| s.tv_fix = v);
+                        if done {
+                            self.tv_fix_answers = None;
+                            self.refresh_all();
+                        }
+                    }
+                    Some(Msg::TvFix(crate::tv_fix::TvFixEvent::SetPort(p))) => {
+                        if let Some(mut next) = self.ops.as_ref().map(|o| o.settings.clone()) {
+                            next.cdp_port = p;
+                            self.save_settings(next).await;
+                        }
+                    }
+                    Some(Msg::Report(state)) => {
+                        let v = Arc::new(crate::report::ReportView { state });
+                        self.shared.publish(|s| s.report = v);
+                    }
                     Some(Msg::TvLaunched(r)) => {
                         match &r {
                             Ok(l) => tracing::info!(launched = ?l, "tradingview: launch finished"),
@@ -846,10 +903,87 @@ impl Actor {
                 let r = self.ops.as_mut().map(|o| o.finish_wizard(Utc::now()));
                 self.after_ops(r);
             }
+            Command::FixTradingView => self.fix_tv(),
+            Command::TvFixConfirm(yes) => {
+                let asking = self.shared.read(|s| {
+                    matches!(
+                        s.tv_fix.state,
+                        crate::tv_fix::TvFixState::NeedsConfirm { .. }
+                    )
+                });
+                if let (true, Some(tx)) = (asking, self.tv_fix_answers.as_ref()) {
+                    let _ = tx.send(yes);
+                }
+            }
+            Command::OpenUrl(url) => {
+                tokio::task::spawn_blocking(move || crate::open_url::open(&url));
+            }
+            Command::SendBugReport(r) => self.report(*r, None),
+            Command::SaveBugReport(r, to) => self.report(*r, Some(to)),
             c @ (Command::CheckUpdate | Command::DownloadUpdate | Command::InstallUpdate) => {
                 self.update_press(c)
             }
         }
+    }
+
+    // ------------------------------------------------------------ 0.4.0
+
+    /// Start the auto-fix ladder, unless one runs.
+    fn fix_tv(&mut self) {
+        if self.shared.read(|s| s.tv_fix.state.busy()) {
+            return;
+        }
+        let Some(o) = self.ops.as_ref() else { return };
+        let (port, exe) = (o.settings.cdp_port, o.settings.tv_desktop_exe.clone());
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.tv_fix_answers = Some(tx);
+        let weak = self.weak.clone();
+        let report: crate::tv_fix::Report = Arc::new(move |ev| {
+            if let Some(tx) = weak.upgrade() {
+                let _ = tx.send(Msg::TvFix(ev));
+            }
+        });
+        let start = Arc::new(crate::tv_fix::TvFixView {
+            state: crate::tv_fix::TvFixState::Running {
+                step: "tvfix.step.probe".into(),
+            },
+            steps: Vec::new(),
+        });
+        self.shared.publish(|s| s.tv_fix = start);
+        tokio::spawn(crate::tv_fix::run(port, exe, rx, report));
+    }
+
+    /// Send (or save) a bug report off the loop, one at a time.
+    fn report(&mut self, r: crate::report::BugReport, save_to: Option<PathBuf>) {
+        use crate::report::{ReportState, ReportView};
+        if self.shared.read(|s| s.report.state == ReportState::Sending) {
+            return;
+        }
+        let sending = Arc::new(ReportView {
+            state: ReportState::Sending,
+        });
+        self.shared.publish(|s| s.report = sending);
+        let http = self
+            .ops
+            .as_ref()
+            .map(|o| Arc::clone(&o.http))
+            .unwrap_or_else(crate::fetch::default_http);
+        let weak = self.weak.clone();
+        tokio::task::spawn_blocking(move || {
+            let state = match save_to {
+                Some(to) => match crate::report::save(&r, &to) {
+                    Ok(()) => ReportState::Saved { path: to },
+                    Err(e) => e.into(),
+                },
+                None => match crate::report::send(http.as_ref(), crate::report::report_url(), &r) {
+                    Ok(id) => ReportState::Sent { id },
+                    Err(e) => e.into(),
+                },
+            };
+            if let Some(tx) = weak.upgrade() {
+                let _ = tx.send(Msg::Report(state));
+            }
+        });
     }
 
     // ------------------------------------------------------------ stage 7
@@ -1465,6 +1599,46 @@ mod tests {
             max_wait: Duration::from_millis(500),
             recheck: Duration::from_millis(200),
         }
+    }
+
+    #[test]
+    fn bug_report_commands_send_save_and_the_fix_answer_needs_a_question() {
+        use crate::report::{BugReport, ReportState};
+        let app = AppHandle::start(test_cfg(None)).unwrap();
+        // No question pending: an answer changes nothing.
+        app.send(Command::TvFixConfirm(true));
+        app.send(Command::OpenUrl("https://evil.example/".into()));
+        let r = BugReport {
+            subject: "Тест".into(),
+            body: "текст".into(),
+            ..BugReport::default()
+        };
+        app.send(Command::SendBugReport(Box::new(r.clone())));
+        let s = wait_until(&app, "send refused", |s| {
+            matches!(s.report.state, ReportState::Failed { .. })
+        });
+        // This build has no relay address (pins.toml ships it empty).
+        if !crate::report::report_configured() {
+            assert_eq!(
+                s.report.state,
+                ReportState::Failed {
+                    error_key: "report.error.not_configured".into(),
+                    detail: String::new()
+                }
+            );
+        }
+        let d = tempfile::tempdir().unwrap();
+        let to = d.path().join("report.zip");
+        app.send(Command::SaveBugReport(Box::new(r), to.clone()));
+        let s = wait_until(&app, "saved", |s| {
+            matches!(s.report.state, ReportState::Saved { .. })
+        });
+        assert_eq!(s.report.state, ReportState::Saved { path: to.clone() });
+        assert!(to.is_file());
+        assert_eq!(*s.tv_fix, crate::tv_fix::TvFixView::default());
+        assert!(Command::SendBugReport(Box::default())
+            .log_args()
+            .contains("subject_len=0"));
     }
 
     fn wait_until(app: &AppHandle, what: &str, f: impl Fn(&Snapshot) -> bool) -> Snapshot {
