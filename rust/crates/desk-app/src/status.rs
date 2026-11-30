@@ -164,13 +164,47 @@ pub async fn get_json(port: u16, path: &str, timeout: Duration) -> Option<Value>
         let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .ok()?;
-        let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n");
+        let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUser-Agent: strategy-desk\r\nConnection: close\r\nAccept: application/json\r\n\r\n");
         s.write_all(req.as_bytes()).await.ok()?;
+        // Read until the response is whole, not until the socket closes:
+        // Chromium's DevTools server keeps the connection open after the
+        // answer, «Connection: close» or not (TradingView 3.5 / Electron 45),
+        // so waiting for EOF turned every probe into a timeout.
         let mut buf = Vec::new();
-        s.take(4 * 1024 * 1024).read_to_end(&mut buf).await.ok()?;
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = s.read(&mut chunk).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if http_complete(&buf) || buf.len() > 4 * 1024 * 1024 {
+                break;
+            }
+        }
         parse_http_json(&buf)
     };
     tokio::time::timeout(timeout, fut).await.ok().flatten()
+}
+
+/// Whether `raw` holds a whole HTTP response: headers, then Content-Length
+/// bytes, or a chunked body up to its last chunk. A response with neither
+/// ends when the server closes the socket.
+pub fn http_complete(raw: &[u8]) -> bool {
+    let Some(cut) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&raw[..cut]).to_ascii_lowercase();
+    let body = &raw[cut + 4..];
+    for line in head.lines() {
+        if let Some(v) = line.strip_prefix("content-length:") {
+            return v.trim().parse::<usize>().is_ok_and(|n| body.len() >= n);
+        }
+        if line.starts_with("transfer-encoding:") && line.contains("chunked") {
+            return body.ends_with(b"0\r\n\r\n");
+        }
+    }
+    false
 }
 
 /// Status 200 and a JSON body (Content-Length or close-delimited; chunked
@@ -343,6 +377,70 @@ pub async fn probe(port: u16, claude: Option<PathBuf>, vault: Option<PathBuf>) -
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Chromium's DevTools server answers and keeps the socket open. The
+    /// probe must take the answer by its Content-Length, well inside its
+    /// timeout (the father's PC, TradingView 3.5: every probe timed out).
+    #[tokio::test]
+    async fn the_probe_does_not_wait_for_the_server_to_close() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut req = [0u8; 2048];
+                    let _ = sock.read(&mut req).await;
+                    let body = br#"{"Browser":"Chrome/156.0.8078.75","Protocol-Version":"1.3"}"#;
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=UTF-8\r\nContent-Length: {}\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(body).await;
+                    // Keep the connection open, as Chromium does.
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                });
+            }
+        });
+        let started = std::time::Instant::now();
+        let v = get_json(port, "/json/version", Duration::from_millis(1500)).await;
+        assert_eq!(
+            v.and_then(|v| v["Browser"].as_str().map(str::to_owned))
+                .as_deref(),
+            Some("Chrome/156.0.8078.75")
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(1000),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_response_is_whole_by_its_length_or_its_last_chunk() {
+        assert!(!http_complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc"
+        ));
+        assert!(http_complete(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde"
+        ));
+        assert!(http_complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
+        ));
+        assert!(!http_complete(
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n"
+        ));
+        assert!(
+            !http_complete(b"HTTP/1.1 200 OK\r\nContent-Type: a\r\n\r\n{}"),
+            "no length: until close"
+        );
+        assert!(!http_complete(b"HTTP/1.1 200 OK\r\n"));
+    }
 
     fn facts() -> Facts {
         Facts {
