@@ -45,6 +45,12 @@ pulldown-cmark = { version = "0.13", default-features = false }
 # build.rs re-encodes the guide's screenshots (the same decoder, its encoder).
 png = "0.18"
 
+# build.rs puts rust/packaging/icon.ico into the exe as icon resource 1 (Explorer,
+# the shortcuts, «Apps», the tray's LoadIconW(hinst, 1)). Needs rc.exe from the
+# Windows SDK, which an MSVC toolchain has anyway.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [dev-dependencies]
 serde_json.workspace = true
 egui_kittest = { version = "0.37", features = ["wgpu", "snapshot"] }

@@ -668,6 +668,28 @@ impl DeskApp {
     }
 }
 
+/// The title-bar and taskbar icon: the 64 px frame of rust/packaging/icon.ico
+/// (the exe's own resource covers Explorer and the shortcuts). Decoded once at
+/// start, ~16 KB of pixels.
+fn window_icon() -> std::sync::Arc<egui::IconData> {
+    const PNG: &[u8] = include_bytes!("../../../packaging/icon-64.png");
+    let decoded = (|| {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(PNG))
+            .read_info()
+            .ok()?;
+        let mut buf = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut buf).ok()?;
+        (info.color_type == png::ColorType::Rgba && info.bit_depth == png::BitDepth::Eight).then(
+            || egui::IconData {
+                rgba: buf[..info.buffer_size()].to_vec(),
+                width: info.width,
+                height: info.height,
+            },
+        )
+    })();
+    std::sync::Arc::new(decoded.unwrap_or_default())
+}
+
 /// Title bar + borders (x) and title bar + taskbar (y) the inner size must leave
 /// room for on a monitor of `monitor_size` points.
 const WINDOW_CHROME: egui::Vec2 = egui::vec2(16.0, 88.0);
@@ -882,7 +904,8 @@ pub fn run(started: Instant, opts: WindowOpts) -> anyhow::Result<()> {
             .with_title(t("app.title"))
             .with_app_id("strategy-desk")
             .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([820.0, 560.0]),
+            .with_min_inner_size([820.0, 560.0])
+            .with_icon(window_icon()),
         // Defaults kept on purpose (checked 26.11): no MSAA, no depth or
         // stencil buffer, the window created hidden and shown after the
         // first painted frame (eframe/glow), no persistence feature.
@@ -1168,5 +1191,15 @@ mod fit_tests {
             fit_to_monitor(vec2(1280.0, 860.0), vec2(800.0, 600.0)),
             Some(vec2(820.0, 560.0))
         );
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn the_window_icon_decodes() {
+        let icon = super::window_icon();
+        assert_eq!((icon.width, icon.height), (64, 64));
+        assert_eq!(icon.rgba.len(), 64 * 64 * 4);
     }
 }

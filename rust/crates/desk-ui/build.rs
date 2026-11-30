@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 const MAX_W: usize = 1280;
 
 fn main() {
+    windows_icon();
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
     // Paths in the guide are relative to its own folder.
@@ -135,4 +136,25 @@ fn shrink(bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
         wr.write_image_data(&out).ok()?;
     }
     Some((sw, sh, png_out))
+}
+
+/// The app icon as the exe's icon resource 1 (Windows builds only). Without it
+/// Explorer, the Start-menu and desktop shortcuts and the tray show Windows'
+/// default program icon. The 0.3 icon is the 0.2 one with a gold rim, so the
+/// two desks are told apart at a glance.
+fn windows_icon() {
+    let icon = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default())
+        .join("../../packaging/icon.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
+    // A Windows host building for Windows: the only case rc.exe exists for.
+    #[cfg(windows)]
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon(&icon.to_string_lossy());
+        res.set("FileDescription", "Strategy Desk");
+        res.set("ProductName", "Strategy Desk");
+        if let Err(e) = res.compile() {
+            panic!("embedding the exe icon failed ({e}); rc.exe comes with the Windows SDK");
+        }
+    }
 }

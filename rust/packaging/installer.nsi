@@ -16,6 +16,10 @@
 ;     downloads the pinned one (rust/packaging/pins.toml) when it provisions;
 ;   * /S = silent (the updater), /D=<dir> = another folder (the CI smoke),
 ;     /RELAUNCH = start the desk when done (the updater; the desk has exited);
+;   * a «Компоненты» page with «Ярлык на рабочем столе» (on by default). The
+;     choice is remembered (HKCU uninstall key, DesktopShortcut): a silent
+;     update keeps it, a silent install that never chose makes none;
+;     /DESKTOP=1|0 decides it on the command line (the CI smoke);
 ;   * an install over a running desk waits up to 60 s for the exe to be free
 ;     (the updater's own exit, or a scheduled `strategy-desk run` finishing),
 ;     then asks (silent: exit code 2, nothing replaced);
@@ -41,6 +45,7 @@ SetCompressor /SOLID lzma
 !include FileFunc.nsh
 !include LogicLib.nsh
 !include x64.nsh
+!include Sections.nsh
 
 !ifndef VERSION
   !error "VERSION is required (makensis /DVERSION=0.3.0 ...)"
@@ -87,7 +92,10 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "Strategy Desk"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Запустить ${SD_DIRNAME}"
 
+!define MUI_COMPONENTSPAGE_NODESC
+!define MUI_COMPONENTSPAGE_TEXT_TOP "Что сделать при установке. Снятую галочку установщик запомнит."
 !insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -124,15 +132,12 @@ VIAddVersionKey /LANG=1049 "LegalCopyright" "Strategy Desk"
 !insertmacro SD_WAIT_EXE_FREE ""
 !insertmacro SD_WAIT_EXE_FREE "un."
 
-Function .onInit
-  SetShellVarContext current
-FunctionEnd
-
 Function un.onInit
   SetShellVarContext current
 FunctionEnd
 
-Section "Install"
+Section "!${SD_DIRNAME}" SecMain
+  SectionIn RO
   SetOutPath "$INSTDIR"
   Call sdWaitExeFree
 
@@ -169,6 +174,43 @@ Section "Install"
   ${EndIf}
 SectionEnd
 
+Section "Ярлык на рабочем столе" SecDesktop
+  CreateShortcut "$DESKTOP\${SD_DIRNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
+SectionEnd
+
+; Remember the choice; an unticked box also takes away a shortcut made before.
+Section "-desktopChoice"
+  ${If} ${SectionIsSelected} ${SecDesktop}
+    WriteRegDWORD HKCU "${UNINST_KEY}" "DesktopShortcut" 1
+  ${Else}
+    Delete "$DESKTOP\${SD_DIRNAME}.lnk"
+    WriteRegDWORD HKCU "${UNINST_KEY}" "DesktopShortcut" 0
+  ${EndIf}
+SectionEnd
+
+Function .onInit
+  SetShellVarContext current
+  ; The desktop shortcut: /DESKTOP=1|0, else the remembered choice, else on
+  ; when someone sees the page and off for a silent install that never chose.
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/DESKTOP=" $R1
+  ${If} ${Errors}
+    ClearErrors
+    ReadRegDWORD $R1 HKCU "${UNINST_KEY}" "DesktopShortcut"
+    ${If} ${Errors}
+      ${If} ${Silent}
+        StrCpy $R1 0
+      ${Else}
+        StrCpy $R1 1
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  ${If} $R1 == 0
+    !insertmacro UnselectSection ${SecDesktop}
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
   Call un.sdWaitExeFree
 
@@ -201,5 +243,6 @@ Section "Uninstall"
   ; Not /r: whatever the owner put here himself stays, and so does the folder.
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\${SD_DIRNAME}.lnk"
+  Delete "$DESKTOP\${SD_DIRNAME}.lnk"
   DeleteRegKey HKCU "${UNINST_KEY}"
 SectionEnd

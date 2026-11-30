@@ -38,6 +38,7 @@ $dir = Join-Path $tmp 'SD Smoke\app dir'
 $data = Join-Path $env:APPDATA 'strategy-desk-rs'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\StrategyDeskRs'
 $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "$DirName.lnk"
+$desk = Join-Path ([Environment]::GetFolderPath('Desktop')) "$DirName.lnk"
 $failures = New-Object System.Collections.Generic.List[string]
 
 function Say([string] $m) { Write-Host "[smoke] $m" }
@@ -72,6 +73,7 @@ Check (Test-Path -LiteralPath (Join-Path $dir 'tvmcp\pyproject.toml')) 'tvmcp\py
 Check (Test-Path -LiteralPath (Join-Path $dir 'tvmcp\uv.lock')) 'tvmcp\uv.lock'
 Check (-not (Test-Path -LiteralPath (Join-Path $dir 'uv.exe'))) 'no uv.exe shipped (downloaded when provisioning)'
 Check (Test-Path -LiteralPath $lnk) "Start-menu shortcut $lnk"
+Check (-not (Test-Path -LiteralPath $desk)) 'no desktop shortcut (silent, never chosen)'
 $entry = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
 Check ($null -ne $entry -and $entry.InstallLocation -eq $dir) 'HKCU Uninstall entry, InstallLocation = the folder'
 if ($entry) { Say "   DisplayName '$($entry.DisplayName)', DisplayVersion '$($entry.DisplayVersion)'" }
@@ -89,10 +91,17 @@ $log = Join-Path $data 'logs\run-2026-11-26-eu.log'
 Check (Test-Path -LiteralPath $log) "log $log"
 if (Test-Path -LiteralPath $log) { Check ((Get-Content -Raw -LiteralPath $log) -match 'no vault') 'the log says why' }
 
-Say '4. install over the installed copy'
-$code = Start-Wait $Installer @('/S', "/D=$dir")
-Check ($code -eq 0) "second setup /S exit 0 (got $code)"
+Say '4. install over the installed copy, desktop shortcut asked for'
+$code = Start-Wait $Installer @('/S', '/DESKTOP=1', "/D=$dir")
+Check ($code -eq 0) "second setup /S /DESKTOP=1 exit 0 (got $code)"
 Check (Test-Path -LiteralPath $exe) 'exe still there'
+Check (Test-Path -LiteralPath $desk) "desktop shortcut $desk"
+
+Say '4b. a silent update keeps the choice'
+Remove-Item -LiteralPath $desk -ErrorAction SilentlyContinue
+$code = Start-Wait $Installer @('/S', "/D=$dir")
+Check ($code -eq 0) "third setup /S exit 0 (got $code)"
+Check (Test-Path -LiteralPath $desk) 'desktop shortcut made again (remembered)'
 
 Say '5. silent uninstall keeps the runtime'
 $py = Join-Path $data 'py'
@@ -103,6 +112,7 @@ Check ($code -eq 0) "uninstall /S exit 0 (got $code)"
 Check (Wait-Gone $dir) 'install folder removed'
 Check (-not (Test-Path -LiteralPath $key)) 'Uninstall entry removed'
 Check (-not (Test-Path -LiteralPath $lnk)) 'shortcut removed'
+Check (-not (Test-Path -LiteralPath $desk)) 'desktop shortcut removed'
 Check (Test-Path -LiteralPath (Join-Path $py 'marker.txt')) 'runtime kept (silent = keep)'
 
 Say '6. /REMOVERUNTIME removes it'
