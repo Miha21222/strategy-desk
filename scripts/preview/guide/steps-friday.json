@@ -1,3 +1,0 @@
-[
- {"name": "08-week", "click": [".wtile:nth-child(1)", "button:has-text('вниз')", ".wtile:nth-child(3)"], "fit": true}
-]

@@ -1,0 +1,21 @@
+# Strategy Desk bug-report relay. Deploy: see README.md (Russian).
+name = "strategy-desk-bug-report"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+# No routes: the Worker answers on its workers.dev address, path /report.
+workers_dev = true
+
+[vars]
+# Where the reports go. Resend's test sender (onboarding@resend.dev) delivers
+# only to the address the Resend account was registered with: register it
+# with this one.
+REPORT_TO = "mihavitrik@gmail.com"
+
+# Per-IP rate limit (5 an hour, 20 a day). `npx wrangler kv namespace create RATE`
+# prints the id; put it here before the first deploy.
+[[kv_namespaces]]
+binding = "RATE"
+id = "PUT_THE_KV_NAMESPACE_ID_HERE"
+
+# RESEND_API_KEY is a SECRET: never here, never in git.
+#   npx wrangler secret put RESEND_API_KEY
