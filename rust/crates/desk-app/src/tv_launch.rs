@@ -111,7 +111,17 @@ pub async fn launch(port: u16, configured: &str, wait: Duration) -> Result<Launc
     {
         return Err(LaunchError::RunningWithoutFlag);
     }
-    let exe = find_exe(configured).await.ok_or(LaunchError::ExeNotFound)?;
+    let exe = match find_exe(configured).await {
+        Some(e) => e,
+        None => {
+            tracing::warn!(
+                configured,
+                "tradingview: exe not found (configured path, MSIX package, per-user install)"
+            );
+            return Err(LaunchError::ExeNotFound);
+        }
+    };
+    tracing::info!(exe = %exe.display(), flag = %flag(port), "tradingview: starting");
     let mut cmd = std::process::Command::new(&exe);
     cmd.arg(flag(port))
         .stdin(std::process::Stdio::null())
@@ -124,10 +134,12 @@ pub async fn launch(port: u16, configured: &str, wait: Duration) -> Result<Launc
         cmd.creation_flags(0x0000_0008 | 0x0000_0200);
     }
     // The child is not waited on: TradingView is the owner's app, not ours.
-    drop(
-        cmd.spawn()
-            .map_err(|e| LaunchError::SpawnFailed(e.to_string()))?,
-    );
+    let child = cmd.spawn().map_err(|e| {
+        tracing::error!(exe = %exe.display(), error = %e, "tradingview: spawn failed");
+        LaunchError::SpawnFailed(e.to_string())
+    })?;
+    tracing::info!(pid = child.id(), "tradingview: spawned");
+    drop(child);
     let until = tokio::time::Instant::now() + wait;
     while tokio::time::Instant::now() < until {
         if cdp_probe(port, probe).await.up {
@@ -135,7 +147,61 @@ pub async fn launch(port: u16, configured: &str, wait: Duration) -> Result<Launc
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+    // What the journal needs to tell «started without the flag» from «the
+    // port is taken» or «it never started».
+    let procs = tokio::task::spawn_blocking(tv_processes)
+        .await
+        .unwrap_or_default();
+    let listener = port_owner(port).await;
+    tracing::warn!(
+        port,
+        processes = ?procs,
+        port_owner = listener.as_deref().unwrap_or(""),
+        "tradingview: the port did not answer"
+    );
     Err(LaunchError::Timeout)
+}
+
+/// TradingView's processes with their command lines (whether the flag
+/// reached the main process). Command lines hold no secret here.
+pub fn tv_processes() -> Vec<String> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    sys.processes()
+        .values()
+        .filter(|p| crate::status::is_tradingview_name(&p.name().to_string_lossy()))
+        .map(|p| {
+            let cmd: Vec<String> = p
+                .cmd()
+                .iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            format!("{} {}", p.pid(), cmd.join(" "))
+        })
+        .take(12)
+        .collect()
+}
+
+/// Which process listens on the port (Windows: `Get-NetTCPConnection`).
+async fn port_owner(port: u16) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let script = format!(
+        "Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | ForEach-Object {{ \"$($_.LocalAddress):$($_.LocalPort) pid $($_.OwningProcess) $((Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName)\" }}; exit 0"
+    );
+    crate::status::output(
+        Path::new("powershell"),
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+        Duration::from_secs(10),
+    )
+    .await
+    .filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]

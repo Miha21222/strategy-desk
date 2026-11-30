@@ -58,7 +58,10 @@ fn remove_all() -> Vec<String> {
 /// The registration script (shown to the owner before it runs): one job per
 /// trigger of desk-core's `triggers`, weekdays, started late when the PC slept.
 pub fn register_script(exe: &Path, runs: &[PlannedRun]) -> String {
-    let mut lines = vec!["$ErrorActionPreference = 'Stop'".to_string()];
+    let mut lines = vec![
+        "$ErrorActionPreference = 'Stop'".to_string(),
+        "$ProgressPreference = 'SilentlyContinue'".to_string(),
+    ];
     lines.extend(remove_all());
     // Late (asleep at the minute) still starts; `run` then asks `due_window`.
     lines.push("$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)".into());
@@ -91,7 +94,8 @@ pub fn register_script(exe: &Path, runs: &[PlannedRun]) -> String {
 }
 
 pub fn unregister_script() -> String {
-    let mut lines = remove_all();
+    let mut lines = vec!["$ProgressPreference = 'SilentlyContinue'".to_string()];
+    lines.extend(remove_all());
     lines.extend(OLD_USER_VARS.iter().map(|v| {
         format!(
             "[Environment]::SetEnvironmentVariable({}, $null, 'User')",
@@ -104,11 +108,15 @@ pub fn unregister_script() -> String {
 
 /// Read-only: our jobs and the old ones, one `name|state|action` line each.
 pub fn query_script() -> String {
-    let mut names: Vec<String> = vec![ps_quote(&format!("{TASK_PREFIX}*"))];
-    names.extend(LEGACY_TASKS.iter().map(|n| ps_quote(n)));
+    // Every job, filtered here: `Get-ScheduledTask -TaskName a,b,c` writes an
+    // error for each name that is missing, and even with SilentlyContinue that
+    // leaves `$?` false, so powershell.exe exits 1 and the check read
+    // «unknown» right after registering (the old desk's names are gone then).
+    let old: Vec<String> = LEGACY_TASKS.iter().map(|n| ps_quote(n)).collect();
     format!(
-        "Get-ScheduledTask -TaskName {} -ErrorAction SilentlyContinue | ForEach-Object {{ $_.TaskName + '|' + $_.State + '|' + (($_.Actions | ForEach-Object {{ $_.Execute + ' ' + $_.Arguments }}) -join ';') }}",
-        names.join(",")
+        "$ProgressPreference = 'SilentlyContinue'\nGet-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {{ $_.TaskName -like {} -or @({}) -contains $_.TaskName }} | ForEach-Object {{ $_.TaskName + '|' + $_.State + '|' + (($_.Actions | ForEach-Object {{ $_.Execute + ' ' + $_.Arguments }}) -join ';') }}\nexit 0",
+        ps_quote(&format!("{TASK_PREFIX}*")),
+        old.join(",")
     )
 }
 
@@ -255,7 +263,13 @@ mod tests {
         assert!(u.contains("'Strategy Desk *'"));
         assert!(u.contains("'MACRO_VAULT', $null, 'User'"));
         let q = query_script();
-        assert!(q.starts_with("Get-ScheduledTask -TaskName 'Strategy Desk *','Trading Macro EU','Trading Macro US','Trading Review'"));
+        assert!(q.contains("Where-Object { $_.TaskName -like 'Strategy Desk *' -or @('Trading Macro EU','Trading Macro US','Trading Review') -contains $_.TaskName }"));
+        assert!(
+            !q.contains("-TaskName '"),
+            "no per-name lookup: a missing name makes powershell exit 1"
+        );
+        assert!(q.trim_end().ends_with("exit 0"));
+        assert!(u.contains("$ProgressPreference = 'SilentlyContinue'"));
         let jobs = parse_query("Strategy Desk EU 0930|Ready|C:\\x\\strategy-desk.exe run --window eu\r\nOther|Ready|x\nTrading Review|Disabled|powershell -File macro_review.ps1\n\n");
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].state, "Ready");
