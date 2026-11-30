@@ -92,15 +92,12 @@ pub struct DeskApp {
     pub update_sent: Vec<UpdateCommand>,
     /// The work journal: what changed from frame to frame, and the card.
     journal: crate::journal::Observer,
-    /// The TradingView ladder and the report: desk-app's (or a test's) state,
-    /// the dialog, and the commands as they went out (mirrors until the
-    /// contract lands: tests read them).
+    /// The TradingView ladder and the report: desk-app's (or a test's) state
+    /// and the dialog.
     tvfix_override: Option<Arc<crate::tvfix::TvFixView>>,
     report: Arc<crate::report::ReportView>,
     report_override: Option<Arc<crate::report::ReportView>>,
     report_ui: crate::report::ReportUi,
-    pub tvfix_sent: Vec<crate::tvfix::TvFixCommand>,
-    pub report_sent: Vec<crate::report::ReportCommand>,
     /// The journal's folder, for the card (`None` in tests).
     journal_dir: Option<PathBuf>,
     /// «Подробный журнал» as shown: a pick shows at once, the stored
@@ -201,9 +198,7 @@ impl DeskApp {
             tvfix_override: None,
             report: Arc::default(),
             report_override: None,
-            report_ui: crate::report::ReportUi::default(),
-            tvfix_sent: Vec::new(),
-            report_sent: Vec::new(),
+            report_ui: crate::report::ReportUi::new(crate::report::report_configured()),
             journal_dir: None,
             journal_detailed: true,
             seen_journal_detailed: None,
@@ -302,36 +297,23 @@ impl DeskApp {
         };
     }
 
-    fn send_tvfix(&mut self, cmds: Vec<crate::tvfix::TvFixCommand>) {
-        use crate::tvfix::TvFixCommand;
-        for c in cmds {
-            match &c {
-                TvFixCommand::Fix => {}
-                TvFixCommand::Confirm(yes) => {
-                    tracing::info!(target: "desk_ui::action", yes, "tvfix: confirm")
-                }
-                TvFixCommand::OpenUrl(_) => {
-                    tracing::info!(target: "desk_ui::action", "tvfix: install link")
-                }
-            }
-            // Until desk-app has FixTradingView / TvFixConfirm / OpenUrl.
-            self.tvfix_sent.push(c);
-        }
-    }
-
     fn on_report(&mut self, events: Vec<crate::report::ReportEvent>) {
-        use crate::report::{ReportCommand, ReportEvent};
+        use crate::report::ReportEvent;
         for e in events {
             match e {
-                ReportEvent::Send(r) => self.report_sent.push(ReportCommand::Send(Box::new(r))),
+                ReportEvent::Send(r) => self.send(vec![Command::SendBugReport(Box::new(r))]),
                 ReportEvent::Save(r, path) => {
-                    self.report_ui.asked = true;
-                    self.report_sent
-                        .push(ReportCommand::Save(Box::new(r), path))
+                    self.send(vec![Command::SaveBugReport(Box::new(r), path)])
                 }
+                ReportEvent::OpenFolder(dir) => open_in_system(&dir),
                 ReportEvent::Closed => {}
             }
         }
+    }
+
+    /// For tests: whether this build may send (`report_configured()`).
+    pub fn set_report_configured(&mut self, on: bool) {
+        self.report_ui.configured = on;
     }
 
     /// For tests: the folder the journal card names.
@@ -722,13 +704,14 @@ impl DeskApp {
                 ScreenEvent::OpenChat(id) => self.chat.open(&id, &mut actions),
             }
         }
-        let tvfix = std::mem::take(&mut self.cui.tvfix_out);
-        self.send_tvfix(tvfix);
         if let Some(ctx) = self.cui.report.take() {
             self.report_ui.open("tvfix", Some(ctx));
         }
-        if let Some(ctx) = self.screen.report.take() {
-            self.report_ui.open("toast", Some(ctx));
+        if let Some((text, key)) = self.screen.report.take() {
+            // An error on the day: its words, its key, and room for the rest.
+            let subject = text.chars().take(80).collect();
+            let body = format!("{text}\n({key})\n\n{}", t("report.draftTail"));
+            self.report_ui.open_text("toast", subject, body, None);
         }
         let report = Arc::clone(&self.report);
         let ev = crate::report::dialog(ui, &p, &mut self.report_ui, &report);

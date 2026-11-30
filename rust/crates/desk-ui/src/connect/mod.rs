@@ -61,8 +61,6 @@ pub struct ConnUi {
     pub picker: Option<(PickField, mpsc::Receiver<Option<PathBuf>>)>,
     /// The wizard opened by itself once already this session.
     pub wizard_shown: bool,
-    /// The ladder's presses this frame (the window hands them to desk-app).
-    pub tvfix_out: Vec<crate::tvfix::TvFixCommand>,
     /// «Сообщить об ошибке» under a failed ladder: open the dialog with this.
     pub report: Option<crate::report::BugContext>,
 }

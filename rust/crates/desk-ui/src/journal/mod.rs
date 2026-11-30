@@ -531,16 +531,18 @@ impl Observer {
                 TvFixState::NeedsConfirm { question_key, .. } => {
                     ("needs_confirm", question_key.as_str())
                 }
-                TvFixState::Fixed => ("fixed", ""),
-                TvFixState::Failed { error_key, .. } => ("failed", error_key.as_str()),
+                TvFixState::Fixed { how_key, .. } => ("fixed", how_key.as_str()),
+                TvFixState::Failed { summary_key, .. } => ("failed", summary_key.as_str()),
             };
             let key = (name, step.to_owned());
             if self.tvfix.as_ref() != Some(&key) {
                 if self.tvfix.is_some() || name != "idle" {
                     match &tvfix.state {
-                        TvFixState::Failed { error_key, detail } => {
-                            let text = crate::tvfix::view::failure_text(error_key, detail);
-                            tracing::warn!(target: "desk_ui::shown", key = %error_key, text = %text, "tvfix: failed")
+                        TvFixState::Failed {
+                            summary_key, vars, ..
+                        } => {
+                            let text = crate::tvfix::view::summary_text(summary_key, vars);
+                            tracing::warn!(target: "desk_ui::shown", key = %summary_key, text = %text, "tvfix: failed")
                         }
                         _ => {
                             tracing::info!(target: "desk_ui::tvfix", state = name, step, "tvfix: state")

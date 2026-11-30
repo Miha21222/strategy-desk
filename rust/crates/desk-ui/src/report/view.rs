@@ -24,10 +24,12 @@ pub const HAS_DIALOGS: bool = cfg!(windows);
 const THUMB_H: f32 = 56.0;
 
 /// What the dialog asks of the window.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ReportEvent {
     Send(BugReport),
     Save(BugReport, PathBuf),
+    /// «Открыть папку» under «Сохранено»: the folder of this file.
+    OpenFolder(PathBuf),
     Closed,
 }
 
@@ -52,6 +54,9 @@ pub struct ReportUi {
     /// `<data>/reports`: window snapshots go there (and, without a save
     /// dialog, the saved report). `None` = no snapshot button.
     pub dir: Option<PathBuf>,
+    /// This build has somewhere to send (`report_configured()`); without it
+    /// «Отправить» is grey and the file is the way.
+    pub configured: bool,
     /// Send or save was pressed in this opening (the state below the form
     /// is about this report, not an older one).
     pub asked: bool,
@@ -76,6 +81,7 @@ impl Default for ReportUi {
             email: String::new(),
             context: None,
             dir: None,
+            configured: true,
             asked: false,
             refused: None,
             picker: None,
@@ -88,19 +94,42 @@ impl Default for ReportUi {
 }
 
 impl ReportUi {
-    /// Open afresh; a context fills the subject and the draft.
+    /// Closed; `configured` = this build has somewhere to send.
+    pub fn new(configured: bool) -> Self {
+        Self {
+            configured,
+            ..Self::default()
+        }
+    }
+
+    /// Open afresh; desk-app's context fills the subject and the draft
+    /// (`draft_from`).
     pub fn open(&mut self, from: &'static str, ctx: Option<BugContext>) {
+        let (subject, body) = ctx
+            .as_ref()
+            .map(super::model::draft_from)
+            .unwrap_or_default();
+        self.open_text(from, subject, body, ctx);
+    }
+
+    /// Open afresh with these words (an error on the day has no ladder).
+    pub fn open_text(
+        &mut self,
+        from: &'static str,
+        subject: String,
+        body: String,
+        ctx: Option<BugContext>,
+    ) {
         let dir = self.dir.take();
+        let configured = self.configured;
         *self = Self {
             open: true,
             from,
-            subject: ctx.as_ref().map(|c| c.subject.clone()).unwrap_or_default(),
-            body: ctx
-                .as_ref()
-                .map(super::model::draft_from)
-                .unwrap_or_default(),
+            subject,
+            body,
             context: ctx,
             dir,
+            configured,
             ..Self::default()
         };
         tracing::info!(target: "desk_ui::report", from, "report: dialog opened");
@@ -128,9 +157,9 @@ impl ReportUi {
         BugReport {
             subject: self.subject.trim().to_owned(),
             body: self.body.trim().to_owned(),
-            attach_journal: self.attach_journal,
+            reply_to: (!email.is_empty()).then(|| email.to_owned()),
             screenshots: self.shots.clone(),
-            email: (!email.is_empty()).then(|| email.to_owned()),
+            include_journal: self.attach_journal,
             context: self.context.clone(),
         }
     }
@@ -502,6 +531,11 @@ fn status(
                     p.ok,
                 ),
             );
+            if kit::button(ui, p, t("report.openFolder"), false, true).clicked() {
+                let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                tracing::info!(target: "desk_ui::report", "report: open folder");
+                out.push(ReportEvent::OpenFolder(dir));
+            }
         }
         ReportState::Failed { error_key, detail } => {
             let msg = if error_key == NOT_CONFIGURED {
@@ -523,14 +557,34 @@ fn status(
                 p.err
             };
             kit::para(ui, bold(msg, text::MD, color));
-            let can = HAS_DIALOGS || st.dir.is_some();
-            if kit::button(ui, p, t("report.saveFile"), true, can && st.saver.is_none()).clicked() {
-                let r = st.report();
-                tracing::info!(target: "desk_ui::report", "report: save pressed");
-                if let Some(ev) = st.save_as(r) {
-                    out.push(ev);
-                }
+            // Not configured: the file button is in the row below already.
+            if st.configured && error_key != NOT_CONFIGURED {
+                save_button(ui, p, st, true, out);
             }
+        }
+    }
+}
+
+/// «Сохранить в файл…»: a save dialog on Windows, `dir` elsewhere.
+fn save_button(
+    ui: &mut Ui,
+    p: &Palette,
+    st: &mut ReportUi,
+    primary: bool,
+    out: &mut Vec<ReportEvent>,
+) {
+    let can = (HAS_DIALOGS || st.dir.is_some()) && st.saver.is_none();
+    if kit::button(ui, p, t("report.saveFile"), primary, can).clicked() {
+        let r = st.report();
+        tracing::info!(
+            target: "desk_ui::report",
+            shots = r.screenshots.len(),
+            journal = r.include_journal,
+            "report: save pressed"
+        );
+        st.asked = true;
+        if let Some(ev) = st.save_as(r) {
+            out.push(ev);
         }
     }
 }
@@ -549,22 +603,31 @@ fn buttons(
             ReportState::Sent { .. } | ReportState::Saved { .. }
         );
     ui.add_space(space::S2);
+    if !sent && !st.configured {
+        kit::para(ui, txt(t("report.notConfigured"), text::MD, p.warn));
+    }
     ui.horizontal(|ui| {
         if !sent {
-            let ready = !st.body.trim().is_empty() && !busy;
-            if kit::button(ui, p, t("report.send"), true, ready).clicked() {
+            let ready = st.configured
+                && !st.subject.trim().is_empty()
+                && !st.body.trim().is_empty()
+                && !busy;
+            if kit::button(ui, p, t("report.send"), st.configured, ready).clicked() {
                 let r = st.report();
                 tracing::info!(
                     target: "desk_ui::report",
                     from = st.from,
                     shots = r.screenshots.len(),
-                    journal = r.attach_journal,
-                    email = r.email.is_some(),
-                    context = r.context.as_ref().map(|c| c.area.as_str()),
+                    journal = r.include_journal,
+                    reply_to = r.reply_to.is_some(),
+                    context = r.context.is_some(),
                     "report: send pressed"
                 );
                 st.asked = true;
                 out.push(ReportEvent::Send(r));
+            }
+            if !st.configured {
+                save_button(ui, p, st, true, out);
             }
         }
         let label = if sent {
@@ -702,23 +765,27 @@ mod tests {
     fn opening_fills_from_the_context_and_forgets_the_last_report() {
         let mut st = ReportUi {
             dir: Some(PathBuf::from("/r")),
+            configured: false,
             ..Default::default()
         };
         st.body = "old".into();
         st.shots.push(PathBuf::from("a.png"));
-        st.open(
-            "tvfix",
-            Some(BugContext {
-                subject: "TradingView не исправился".into(),
-                summary: "Порт не открылся".into(),
-                ..Default::default()
-            }),
-        );
+        let ctx = BugContext {
+            title_hint: "tvfix.fail.port_silent".into(),
+            version: "0.4.0".into(),
+            ..Default::default()
+        };
+        let (subject, body) = super::super::model::draft_from(&ctx);
+        st.open("tvfix", Some(ctx));
         assert!(st.open && st.attach_journal && st.shots.is_empty());
-        assert_eq!(st.subject, "TradingView не исправился");
-        assert!(st.body.starts_with("Порт не открылся"));
+        assert_eq!(
+            (st.subject.as_str(), st.body.as_str()),
+            (subject.as_str(), body.as_str())
+        );
+        assert!(st.subject.contains("0.4.0"), "{}", st.subject);
         assert_eq!(st.dir.as_deref(), Some(Path::new("/r")), "the folder stays");
+        assert!(!st.configured, "and so does what the build can do");
         st.email = "  ".into();
-        assert_eq!(st.report().email, None);
+        assert_eq!(st.report().reply_to, None);
     }
 }

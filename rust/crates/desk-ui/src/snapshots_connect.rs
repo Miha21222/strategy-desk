@@ -157,7 +157,7 @@ pub(crate) fn sample_conn() -> ConnView {
                 Fail,
                 "preflight.tv.notRunning",
                 &[],
-                Some(Fix::LaunchTradingView),
+                Some(Fix::TvAuto),
             ),
             check(
                 CheckId::Cdp,

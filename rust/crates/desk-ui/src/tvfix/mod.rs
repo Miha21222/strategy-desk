@@ -1,11 +1,10 @@
-//! The TradingView ladder: model (a mirror of the contract until it lands)
-//! and the box under the TradingView row.
+//! The TradingView ladder: desk-app's view of it and the box under the
+//! TradingView row.
 
 pub mod model;
 pub mod view;
 
 pub use model::{
-    active, exe_missing, tvfix_of, StepLine, StepState, TvFixCommand, TvFixState, TvFixView,
-    NOT_INSTALLED, TV_DOWNLOAD_URL,
+    active, busy, exe_missing, tvfix_of, StepOutcome, TvFixState, TvFixView, NO_EXE, TV_DESKTOP_URL,
 };
 pub use view::{ladder, TvFixEvent};

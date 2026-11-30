@@ -1,9 +1,11 @@
 //! kittest tests of the TradingView ladder («Исправить» on its row) and the
-//! «Сообщить об ошибке» dialog. desk-app's halves are not there yet, so the
-//! states are hand-made (`tvfix::model`, `report::model`, mirrors).
+//! «Сообщить об ошибке» dialog, on desk-app's types (CONTRACTS
+//! «Автоисправление TradingView», «Отчёт об ошибке»). The states are drawn
+//! from hand-made views; the commands are read from what the window sent.
 
 use std::path::PathBuf;
 
+use desk_app::{BugContext, Command};
 use desk_core::WindowId;
 use eframe::egui::{self, accesskit::Role, Theme};
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
@@ -12,89 +14,102 @@ use egui_kittest::Harness;
 use crate::app::DeskApp;
 use crate::chat::Page;
 use crate::connect::SettingsTab;
-use crate::report::{ReportCommand, ReportState, ReportView, MAX_SHOTS};
+use crate::report::{draft_from, ReportState, ReportView, MAX_SHOTS, NOT_CONFIGURED};
 use crate::snapshots::{has, screen_sized, TODAY};
 #[cfg(target_os = "linux")]
 use crate::snapshots::{snapshot_options, theme_name};
 use crate::snapshots_connect::sample_conn;
-use crate::tvfix::{StepLine, StepState, TvFixCommand, TvFixState, TvFixView, NOT_INSTALLED};
+use crate::tvfix::{StepOutcome, TvFixState, TvFixView, NO_EXE, TV_DESKTOP_URL};
 
-fn step(id: &str, state: StepState, detail: &str) -> StepLine {
-    StepLine {
-        step: id.into(),
-        state,
-        detail: detail.into(),
+fn steps(list: &[(&str, StepOutcome)]) -> Vec<(String, StepOutcome)> {
+    list.iter()
+        .map(|(k, o)| (format!("tvfix.step.{k}"), *o))
+        .collect()
+}
+
+fn port(p: &str) -> Vec<(String, String)> {
+    vec![("port".into(), p.into())]
+}
+
+/// What desk-app hands the report for a failed ladder.
+fn context(hint: &str, s: &[(&str, StepOutcome)]) -> BugContext {
+    BugContext {
+        title_hint: hint.into(),
+        steps: steps(s),
+        journal_excerpt: vec!["WARN desk_app::tv_fix tv_fix: port silent".into()],
+        version: "0.4.0".into(),
+        os: "Windows 11 Pro 24H2".into(),
     }
 }
 
 /// The ladder's states, named for the pictures.
 fn ladders() -> Vec<(&'static str, TvFixView)> {
-    let found = step("find_exe", StepState::Ok, "TradingView.exe");
-    let flagless = step("check_running", StepState::Ok, "без порта");
+    use StepOutcome::{Failed, Ok, Skipped};
+    let start = [("probe", Failed), ("find_exe", Ok), ("inspect", Ok)];
+    let failed_steps = [
+        ("probe", Failed),
+        ("find_exe", Ok),
+        ("inspect", Ok),
+        ("pick_port", Skipped),
+        ("launch_shell", Ok),
+        ("deep_probe", Failed),
+    ];
     vec![
         (
             "running",
             TvFixView {
                 state: TvFixState::Running {
-                    step: "wait_port".into(),
+                    step: "tvfix.step.launch_shell".into(),
                 },
-                steps: vec![
-                    found.clone(),
-                    step("check_running", StepState::Ok, "не запущен"),
-                    step("close", StepState::Skipped, ""),
-                    step("launch", StepState::Ok, ""),
-                    step("wait_port", StepState::Running, "9222"),
-                ],
+                steps: steps(&start),
             },
         ),
         (
             "confirm",
             TvFixView {
                 state: TvFixState::NeedsConfirm {
-                    question_key: "tvfix.confirm.restart".into(),
+                    question_key: "tvfix.ask.restart".into(),
                     vars: Vec::new(),
                 },
-                steps: vec![found.clone(), flagless.clone()],
+                steps: steps(&start),
             },
         ),
         (
             "fixed",
             TvFixView {
-                state: TvFixState::Fixed,
-                steps: vec![
-                    found.clone(),
-                    flagless.clone(),
-                    step("close", StepState::Ok, ""),
-                    step("launch", StepState::Ok, ""),
-                    step("wait_port", StepState::Ok, "9222"),
-                    step("check_chart", StepState::Ok, ""),
-                ],
+                state: TvFixState::Fixed {
+                    how_key: "tvfix.how.started".into(),
+                    vars: port("9222"),
+                },
+                steps: steps(&[
+                    ("probe", Failed),
+                    ("find_exe", Ok),
+                    ("inspect", Ok),
+                    ("close", Ok),
+                    ("launch_shell", Ok),
+                ]),
             },
         ),
         (
             "failed",
             TvFixView {
                 state: TvFixState::Failed {
-                    error_key: "tvfix.error.port_timeout".into(),
-                    detail: "30 с".into(),
+                    summary_key: "tvfix.fail.port_silent".into(),
+                    vars: port("9222"),
+                    report: context("tvfix.fail.port_silent", &failed_steps),
                 },
-                steps: vec![
-                    found,
-                    flagless,
-                    step("close", StepState::Ok, ""),
-                    step("launch", StepState::Ok, ""),
-                    step("wait_port", StepState::Failed, "9222"),
-                ],
+                steps: steps(&failed_steps),
             },
         ),
         (
             "missing",
             TvFixView {
                 state: TvFixState::Failed {
-                    error_key: NOT_INSTALLED.into(),
-                    detail: String::new(),
+                    summary_key: NO_EXE.into(),
+                    vars: Vec::new(),
+                    report: context(NO_EXE, &[("probe", Failed), ("find_exe", Failed)]),
                 },
-                steps: vec![step("find_exe", StepState::Failed, "")],
+                steps: steps(&[("probe", Failed), ("find_exe", Failed)]),
             },
         ),
     ]
@@ -124,12 +139,22 @@ fn tv_fix<'a>(h: &'a Harness<'_, DeskApp>) -> egui_kittest::Node<'a> {
     let rows: Vec<_> = h.query_all_by_label("Исправить").collect();
     rows.into_iter()
         .find(|n| {
-            // The button sits on the row named «TradingView».
             let r = n.rect();
             h.query_all_by_label("TradingView Desktop")
                 .any(|t| (t.rect().center().y - r.center().y).abs() < 12.0)
         })
         .expect("the TradingView row has «Исправить»")
+}
+
+fn sent(h: &Harness<'_, DeskApp>) -> Vec<Command> {
+    h.state().sent.clone()
+}
+
+fn reports_sent(h: &Harness<'_, DeskApp>) -> Vec<Command> {
+    sent(h)
+        .into_iter()
+        .filter(|c| matches!(c, Command::SendBugReport(_) | Command::SaveBugReport(..)))
+        .collect()
 }
 
 #[test]
@@ -138,21 +163,16 @@ fn fix_on_the_tradingview_row_starts_the_ladder() {
     h.run();
     tv_fix(&h).click();
     h.run();
-    assert_eq!(h.state().tvfix_sent, vec![TvFixCommand::Fix]);
-    assert!(
-        !h.state()
-            .sent
-            .contains(&desk_app::Command::LaunchTradingView),
-        "the ladder replaces the single launch"
-    );
-    // While it runs, the button waits.
+    assert!(sent(&h).contains(&Command::FixTradingView));
+    assert!(!sent(&h).contains(&Command::LaunchTradingView));
+    // While it runs, the button waits; the running step is the last line.
     h.state_mut().set_tvfix(ladder("running"));
     h.run();
     assert!(tv_fix(&h).accesskit_node().is_disabled());
     for s in [
-        "Ищу TradingView Desktop",
-        "Жду, пока откроется порт",
-        "9222",
+        "Проверка порта",
+        "Поиск TradingView Desktop",
+        "Запуск через оболочку Windows",
     ] {
         assert!(has(&h, s), "missing: {s}");
     }
@@ -163,68 +183,74 @@ fn the_question_answers_yes_or_no() {
     for (button, yes) in [("Да", true), ("Нет", false)] {
         let mut h = diagnostics(Theme::Light, Some(ladder("confirm")), 1400.0);
         h.run();
-        assert!(has(&h, "TradingView открыт без порта отладки"));
+        assert!(has(&h, "Закрыть TradingView и открыть заново с портом?"));
+        assert!(
+            tv_fix(&h).accesskit_node().is_disabled(),
+            "it waits for the answer"
+        );
         h.get_by_role_and_label(Role::Button, button).click();
         h.run();
-        assert_eq!(h.state().tvfix_sent, vec![TvFixCommand::Confirm(yes)]);
+        assert!(sent(&h).contains(&Command::TvFixConfirm(yes)));
     }
 }
 
 #[test]
-fn a_missing_tradingview_offers_the_download() {
+fn fixed_says_how_and_missing_offers_the_download() {
+    let mut h = diagnostics(Theme::Light, Some(ladder("fixed")), 1400.0);
+    h.run();
+    assert!(has(&h, "Готово · TradingView запущен с портом и отвечает"));
     let mut h = diagnostics(Theme::Light, Some(ladder("missing")), 1400.0);
     h.run();
-    assert!(has(&h, "TradingView Desktop не нашёлся"));
+    assert!(has(&h, "TradingView Desktop не нашёлся на этом компьютере"));
     h.get_by_label("Установить TradingView").click();
     h.run();
-    assert_eq!(
-        h.state().tvfix_sent,
-        vec![TvFixCommand::OpenUrl(crate::tvfix::TV_DOWNLOAD_URL.into())]
-    );
+    assert!(sent(&h).contains(&Command::OpenUrl(TV_DESKTOP_URL.into())));
 }
 
 #[test]
-fn a_failed_ladder_reports_with_the_subject_and_the_steps() {
+fn a_failed_ladder_reports_with_desk_apps_draft() {
     let mut h = diagnostics(Theme::Light, Some(ladder("failed")), 1400.0);
+    h.state_mut().set_report_configured(true);
     h.run();
-    assert!(has(
-        &h,
-        "TradingView запущен, но порт так и не открылся: 30 с"
-    ));
+    assert!(has(&h, "TradingView запущен с портом 9222, но порт молчит"));
     assert!(!has(&h, "Установить TradingView"), "the exe is there");
     h.get_by_role_and_label(Role::Button, "Сообщить об ошибке")
         .click();
     h.run();
     h.run();
-    let ui = h.state_mut().report_ui_mut();
-    assert!(ui.open);
-    assert_eq!(ui.subject, "TradingView не исправился");
-    assert!(ui.body.contains("порт так и не открылся"), "{}", ui.body);
-    assert!(
-        ui.body.contains("✗ Жду, пока откроется порт: 9222"),
-        "{}",
-        ui.body
-    );
-    ui.email = "owner@example.com".into();
+    let TvFixState::Failed { report, .. } = ladder("failed").state else {
+        unreachable!()
+    };
+    let (subject, body) = draft_from(&report);
+    {
+        let ui = h.state_mut().report_ui_mut();
+        assert!(ui.open);
+        assert_eq!(
+            (ui.subject.as_str(), ui.body.as_str()),
+            (subject.as_str(), body.as_str())
+        );
+        ui.email = "owner@example.com".into();
+    }
     h.run();
     assert!(has(&h, "Приложить журнал работы"));
     assert!(has(&h, "паролей, sessionid и текста чатов в нём не бывает"));
     h.get_by_role_and_label(Role::Button, "Отправить").click();
     h.run();
-    let sent = &h.state().report_sent;
-    assert_eq!(sent.len(), 1, "{sent:?}");
-    let ReportCommand::Send(r) = &sent[0] else {
-        panic!("{sent:?}")
+    let out = reports_sent(&h);
+    assert_eq!(out.len(), 1, "{out:?}");
+    let Command::SendBugReport(r) = &out[0] else {
+        panic!("{out:?}")
     };
-    assert_eq!(r.subject, "TradingView не исправился");
-    assert!(r.attach_journal && r.screenshots.is_empty());
-    assert_eq!(r.email.as_deref(), Some("owner@example.com"));
-    assert_eq!(r.context.as_ref().map(|c| c.area.as_str()), Some("tvfix"));
+    assert_eq!(r.subject, subject.trim());
+    assert!(r.include_journal && r.screenshots.is_empty());
+    assert_eq!(r.reply_to.as_deref(), Some("owner@example.com"));
+    assert_eq!(r.context.as_ref(), Some(&report));
 }
 
 #[test]
 fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
     let mut h = diagnostics(Theme::Light, None, 2600.0);
+    h.state_mut().set_report_configured(true);
     h.state_mut().conn_ui_mut().tab = SettingsTab::Settings;
     h.run();
     h.get_by_role_and_label(Role::Button, "Сообщить об ошибке")
@@ -234,13 +260,20 @@ fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
         let ui = h.state_mut().report_ui_mut();
         assert!(ui.open && ui.subject.is_empty() && ui.body.is_empty());
     }
-    // Nothing to send without words.
-    let send = h.get_by_role_and_label(Role::Button, "Отправить");
-    assert!(send.accesskit_node().is_disabled());
-    h.state_mut().report_ui_mut().body = "Шкала не обновилась после 09:30".into();
+    // Nothing to send without a subject and words.
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Отправить")
+        .accesskit_node()
+        .is_disabled());
+    {
+        let ui = h.state_mut().report_ui_mut();
+        ui.subject = "Шкала не обновилась".into();
+        ui.body = "После 09:30 стрелка стояла на месте".into();
+    }
     h.run();
     h.get_by_role_and_label(Role::Button, "Отправить").click();
     h.run();
+    assert_eq!(reports_sent(&h).len(), 1);
     h.state_mut().set_report(ReportView {
         state: ReportState::Sending,
     });
@@ -262,7 +295,9 @@ fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
     h.run();
     assert!(!h.state_mut().report_ui_mut().open);
 
-    // «Справка» has it in its top bar.
+    // «Справка» has it in its top bar (pictures decoded in place: a
+    // background decode would keep the harness repainting).
+    h.state_mut().help_mut().sync = true;
     h.state_mut().chat_mut().page = Page::Help;
     h.run();
     h.get_by_role_and_label(Role::Button, "Сообщить об ошибке")
@@ -273,33 +308,80 @@ fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
 }
 
 #[test]
-fn not_configured_offers_the_file() {
+fn without_a_report_address_the_file_is_the_way() {
     let mut h = diagnostics(Theme::Light, None, 1400.0);
-    h.run();
+    h.state_mut().set_report_configured(false);
     h.state_mut().report_ui_mut().dir = Some(PathBuf::from("/data/reports"));
     h.state_mut().report_ui_mut().open("settings", None);
-    h.state_mut().report_ui_mut().body = "текст".into();
+    {
+        let ui = h.state_mut().report_ui_mut();
+        ui.subject = "Тема".into();
+        ui.body = "текст".into();
+    }
     h.run();
-    h.get_by_role_and_label(Role::Button, "Отправить").click();
-    h.run();
-    h.state_mut().set_report(ReportView {
-        state: ReportState::Failed {
-            error_key: crate::report::NOT_CONFIGURED.into(),
-            detail: String::new(),
-        },
-    });
-    h.run();
-    assert!(has(&h, "Отправка в этой сборке не настроена"));
+    assert!(has(
+        &h,
+        "Отправка ещё не настроена — сохрани отчёт в файл и пришли его Михаилу"
+    ));
+    assert!(h
+        .get_by_role_and_label(Role::Button, "Отправить")
+        .accesskit_node()
+        .is_disabled());
     h.get_by_role_and_label(Role::Button, "Сохранить в файл…")
         .click();
     h.run();
-    let saved = h
-        .state()
-        .report_sent
+    let saved = reports_sent(&h)
         .iter()
-        .any(|c| matches!(c, ReportCommand::Save(_, p) if p.starts_with("/data/reports")));
+        .any(|c| matches!(c, Command::SaveBugReport(_, p) if p.starts_with("/data/reports")));
     // Windows asks where (a native dialog); elsewhere it goes next to the snapshots.
     assert_eq!(saved, !crate::report::view::HAS_DIALOGS);
+    h.state_mut().set_report(ReportView {
+        state: ReportState::Saved {
+            path: PathBuf::from("/data/reports/strategy-desk-report.zip"),
+        },
+    });
+    h.run();
+    assert!(has(&h, "Сохранено: /data/reports/strategy-desk-report.zip"));
+    assert!(has(&h, "Открыть папку"));
+
+    // A send refused for the same reason reads the same.
+    h.state_mut().set_report(ReportView {
+        state: ReportState::Failed {
+            error_key: NOT_CONFIGURED.into(),
+            detail: String::new(),
+        },
+    });
+    h.state_mut().report_ui_mut().open("settings", None);
+    h.state_mut().report_ui_mut().asked = true;
+    h.run();
+    assert!(has(&h, "Отправка ещё не настроена"));
+}
+
+#[test]
+fn every_report_error_reads_as_words() {
+    let mut h = diagnostics(Theme::Light, None, 1400.0);
+    h.state_mut().set_report_configured(true);
+    for (key, want) in [
+        ("report.error.subject_empty", "Нужна тема"),
+        ("report.error.rate_limited", "Слишком много отчётов подряд"),
+        ("report.error.server", "Сервер не принял отчёт: код 502"),
+        ("report.error.file_too_large", "Файл больше 5 МБ: 502"),
+        (
+            "report.error.brand_new",
+            "Не отправилось: report.error.brand_new 502",
+        ),
+    ] {
+        h.state_mut().report_ui_mut().open("settings", None);
+        h.state_mut().report_ui_mut().asked = true;
+        h.state_mut().set_report(ReportView {
+            state: ReportState::Failed {
+                error_key: key.into(),
+                detail: "502".into(),
+            },
+        });
+        h.run();
+        assert!(has(&h, want), "{key}: no «{want}»");
+    }
 }
 
 #[test]
@@ -353,10 +435,7 @@ fn an_error_on_the_day_has_a_report_link() {
     assert!(ui.open);
     assert_eq!(ui.from, "toast");
     assert!(!ui.subject.is_empty());
-    assert_eq!(
-        ui.context.as_ref().map(|c| c.error_key.as_str()),
-        Some("chat.error.no_vault")
-    );
+    assert!(ui.body.contains("(chat.error.no_vault)"), "{}", ui.body);
 }
 
 /// The ladder under the TradingView row, every state, both themes.
@@ -392,31 +471,37 @@ fn ladder_snapshots() {
     }
 }
 
-/// The dialog over the window: from a failed ladder, and after a failed send.
+/// The dialog over the window: from a failed ladder (a build that sends and
+/// one that does not), and after a failed send.
 #[cfg(target_os = "linux")]
 #[test]
 fn report_snapshots() {
     let mut results = egui_kittest::SnapshotResults::new();
     for theme in [Theme::Dark, Theme::Light] {
-        let mut h = diagnostics(theme, Some(ladder("failed")), 900.0);
-        h.state_mut().report_ui_mut().dir = Some(PathBuf::from("/data/reports"));
-        h.run();
-        h.get_by_role_and_label(Role::Button, "Сообщить об ошибке")
-            .click();
-        h.run();
-        h.run();
-        let name = format!("report_{}", theme_name(theme));
-        results.add(h.try_snapshot_options(name, &snapshot_options()));
-
-        h.state_mut().report_ui_mut().asked = true;
-        h.state_mut().set_report(ReportView {
-            state: ReportState::Failed {
-                error_key: "report.error.failed".into(),
-                detail: "github.com не ответил".into(),
-            },
-        });
-        h.run();
-        let name = format!("report_{}_failed", theme_name(theme));
-        results.add(h.try_snapshot_options(name, &snapshot_options()));
+        for (suffix, configured) in [("", true), ("_notconfigured", false)] {
+            let mut h = diagnostics(theme, Some(ladder("failed")), 900.0);
+            h.state_mut().set_report_configured(configured);
+            h.state_mut().report_ui_mut().dir = Some(PathBuf::from("/data/reports"));
+            h.run();
+            h.get_by_role_and_label(Role::Button, "Сообщить об ошибке")
+                .click();
+            h.run();
+            h.run();
+            let name = format!("report_{}{suffix}", theme_name(theme));
+            results.add(h.try_snapshot_options(name, &snapshot_options()));
+            if !configured {
+                continue;
+            }
+            h.state_mut().report_ui_mut().asked = true;
+            h.state_mut().set_report(ReportView {
+                state: ReportState::Failed {
+                    error_key: "report.error.server".into(),
+                    detail: "502".into(),
+                },
+            });
+            h.run();
+            let name = format!("report_{}_failed", theme_name(theme));
+            results.add(h.try_snapshot_options(name, &snapshot_options()));
+        }
     }
 }
