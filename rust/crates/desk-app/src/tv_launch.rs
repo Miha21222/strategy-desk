@@ -99,6 +99,49 @@ pub async fn find_exe(configured: &str) -> Option<PathBuf> {
     Some(PathBuf::from("tradingview"))
 }
 
+/// How TradingView is started on Windows: through the shell
+/// (`Start-Process`, i.e. ShellExecuteEx), like a double click. Started
+/// with CreateProcess straight from the MSIX package folder, TradingView
+/// 3.5 comes up without the flag: the window opens 20-30 s later and the
+/// port never answers (the owner's father's PC, 2026-11-30); the same exe
+/// and flag through `Start-Process` answered at once.
+pub fn start_script(exe: &Path, port: u16) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    format!(
+        "Start-Process -FilePath {} -ArgumentList {}",
+        q(&exe.to_string_lossy()),
+        q(&flag(port))
+    )
+}
+
+fn start(exe: &Path, port: u16) -> std::io::Result<std::process::Child> {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("powershell");
+        c.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &start_script(exe, port),
+        ]);
+        c
+    } else {
+        let mut c = std::process::Command::new(exe);
+        c.arg(flag(port));
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW for the PowerShell that only hands over to the
+        // shell; TradingView itself is the shell's child, not ours.
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.spawn()
+}
+
 /// Start it (detached) and wait up to `wait` for the port.
 pub async fn launch(port: u16, configured: &str, wait: Duration) -> Result<Launched, LaunchError> {
     let probe = Duration::from_millis(1500);
@@ -122,23 +165,11 @@ pub async fn launch(port: u16, configured: &str, wait: Duration) -> Result<Launc
         }
     };
     tracing::info!(exe = %exe.display(), flag = %flag(port), "tradingview: starting");
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.arg(flag(port))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: it outlives the desk.
-        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
-    }
-    // The child is not waited on: TradingView is the owner's app, not ours.
-    let child = cmd.spawn().map_err(|e| {
+    let child = start(&exe, port).map_err(|e| {
         tracing::error!(exe = %exe.display(), error = %e, "tradingview: spawn failed");
         LaunchError::SpawnFailed(e.to_string())
     })?;
-    tracing::info!(pid = child.id(), "tradingview: spawned");
+    tracing::info!(pid = child.id(), "tradingview: start requested");
     drop(child);
     let until = tokio::time::Instant::now() + wait;
     while tokio::time::Instant::now() < until {
@@ -222,6 +253,17 @@ mod tests {
         let c = candidates("D:/tv/TradingView.exe", None, None);
         assert_eq!(c, vec![PathBuf::from("D:/tv/TradingView.exe")]);
         assert_eq!(flag(9223), "--remote-debugging-port=9223");
+        assert_eq!(
+            start_script(
+                Path::new(
+                    r"C:\Program Files\WindowsApps\TradingView.Desktop_3.5.1.8500_x64__n534cwy3pjxzj\TradingView.exe"
+                ),
+                9223
+            ),
+            r"Start-Process -FilePath 'C:\Program Files\WindowsApps\TradingView.Desktop_3.5.1.8500_x64__n534cwy3pjxzj\TradingView.exe' -ArgumentList '--remote-debugging-port=9223'"
+        );
+        assert!(start_script(Path::new("C:/it's/TradingView.exe"), 9222)
+            .contains("'C:/it''s/TradingView.exe'"));
         assert!(APPX_QUERY.contains("Get-AppxPackage -Name 'TradingView.Desktop'"));
         assert_eq!(
             LaunchError::RunningWithoutFlag.key(),
