@@ -13,6 +13,7 @@ use super::{
 use crate::i18n::{t, tf};
 use crate::screen::kit::{self, bold, txt};
 use crate::theme::{radius, space, text, Palette};
+use crate::tvfix::{TvFixCommand, TvFixState};
 
 /// The column of the ✓ ⚠ ✗ marks, so the names line up.
 pub const MARK_W: f32 = 16.0;
@@ -122,7 +123,16 @@ pub fn check_row(
         Some(Fix::Task(id)) => conn.task(*id).map(|t| (*id, t)),
         _ => None,
     };
-    let busy = task.is_some_and(|(_, t)| t.running);
+    // The TradingView row's «Исправить» is the ladder (FixTradingView),
+    // whatever single fix the check carries.
+    let ladder = c.id == CheckId::Tradingview;
+    let laddering = ladder
+        && matches!(
+            conn.tvfix.state,
+            TvFixState::Running { .. } | TvFixState::NeedsConfirm { .. }
+        );
+    let busy = task.is_some_and(|(_, t)| t.running) || laddering;
+    let fixable = c.fix.is_some() || ladder;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S5;
         ui.add_sized(
@@ -133,14 +143,19 @@ pub fn check_row(
             ui.spacing_mut().item_spacing.y = space::S2;
             ui.horizontal(|ui| {
                 ui.label(bold(check_title(c.id), text::BASE, p.fg));
-                if let (true, Some(fix)) = (problem, &c.fix) {
+                if problem && fixable {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let mut r = kit::button(ui, p, t("conn.fix"), true, !busy);
-                        if let Some(k) = &c.fix_label_key {
+                        if let (false, Some(k)) = (ladder, &c.fix_label_key) {
                             r = r.on_hover_text(t(k));
                         }
                         if r.clicked() {
-                            run_fix(ui, st, conn, c.id, fix, out);
+                            if ladder {
+                                tracing::info!(target: "desk_ui::action", "tvfix: fix pressed");
+                                st.tvfix_out.push(TvFixCommand::Fix);
+                            } else if let Some(fix) = &c.fix {
+                                run_fix(ui, st, conn, c.id, fix, out);
+                            }
                         }
                     });
                 }
@@ -148,6 +163,12 @@ pub fn check_row(
             kit::para(ui, txt(detail(c), text::MD, p.fg_muted));
             if let (true, Some(note)) = (problem, &c.note_key) {
                 kit::para(ui, txt(t(note), text::SM, p.fg_muted));
+            }
+            if ladder && crate::tvfix::active(&conn.tvfix) {
+                let ev = crate::tvfix::ladder(ui, p, &conn.tvfix, &mut st.tvfix_out);
+                if ev == Some(crate::tvfix::TvFixEvent::Report) {
+                    st.report = Some(crate::tvfix::model::context(&conn.tvfix));
+                }
             }
             if let (
                 true,

@@ -48,6 +48,8 @@ pub struct ScreenState {
     pub confirm_rerun: Option<f64>,
     /// How many of `Snapshot::errors` the owner closed.
     pub errors_seen: usize,
+    /// «Сообщить» on an error: the window opens the report dialog with this.
+    pub report: Option<crate::report::BugContext>,
     /// The last day asked of desk-app.
     requested: Option<NaiveDate>,
     /// This frame drew the open day (not «Загружаю день…»).
@@ -469,7 +471,7 @@ fn errors(ui: &mut Ui, p: &Palette, st: &mut ScreenState, snap: &Snapshot) {
     let msg = tf(&e.key, &vars);
     kit::tinted(ui, p.err_soft, |ui| {
         ui.horizontal(|ui| {
-            ui.add(egui::Label::new(bold(msg, text::MD, p.err)).wrap());
+            ui.add(egui::Label::new(bold(&msg, text::MD, p.err)).wrap());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(egui::Button::new(txt("×", text::BASE, p.err)).frame(false))
@@ -477,6 +479,21 @@ fn errors(ui: &mut Ui, p: &Palette, st: &mut ScreenState, snap: &Snapshot) {
                     .clicked()
                 {
                     st.errors_seen = snap.errors.len();
+                }
+                if kit::link(ui, p, t("report.link")).clicked() {
+                    st.report = Some(crate::report::BugContext {
+                        area: "error".into(),
+                        subject: msg.chars().take(80).collect(),
+                        summary: msg.clone(),
+                        error_key: e.key.clone(),
+                        detail: e
+                            .vars
+                            .iter()
+                            .map(|(k, v)| format!("{k}={v}"))
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                        steps: Vec::new(),
+                    });
                 }
             });
         });

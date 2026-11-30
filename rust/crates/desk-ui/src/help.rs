@@ -173,6 +173,8 @@ impl HelpImages {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpEvent {
     OpenWizard,
+    /// «Сообщить об ошибке» in the top bar.
+    Report,
 }
 
 /// The whole page.
@@ -184,6 +186,9 @@ pub fn page(ui: &mut Ui, p: &Palette, imgs: &mut HelpImages) -> Option<HelpEvent
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if kit::button(ui, p, t("conn.set.wizard"), false, true).clicked() {
                 event = Some(HelpEvent::OpenWizard);
+            }
+            if kit::button(ui, p, t("report.open"), false, true).clicked() {
+                event = Some(HelpEvent::Report);
             }
         });
     });

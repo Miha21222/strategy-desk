@@ -221,6 +221,10 @@ pub struct Observer {
     update_ptr: usize,
     update: Option<(std::mem::Discriminant<UpdateState>, String)>,
     chats_ptr: usize,
+    tvfix_ptr: usize,
+    tvfix: Option<(&'static str, String)>,
+    report_ptr: usize,
+    report: Option<&'static str>,
     notices: BTreeMap<String, usize>,
 }
 
@@ -505,6 +509,71 @@ impl Observer {
                     let text = tf(key, &vars);
                     tracing::warn!(target: T, chat = %id, key = %key, text = %text, "shown: chat notice");
                 }
+            }
+        }
+    }
+}
+
+impl Observer {
+    /// The TradingView ladder and the report's sending, as they change.
+    pub fn fixes(
+        &mut self,
+        tvfix: &Arc<crate::tvfix::TvFixView>,
+        report: &Arc<crate::report::ReportView>,
+    ) {
+        use crate::report::ReportState;
+        use crate::tvfix::TvFixState;
+        if ptr(tvfix) != self.tvfix_ptr {
+            self.tvfix_ptr = ptr(tvfix);
+            let (name, step) = match &tvfix.state {
+                TvFixState::Idle => ("idle", ""),
+                TvFixState::Running { step } => ("running", step.as_str()),
+                TvFixState::NeedsConfirm { question_key, .. } => {
+                    ("needs_confirm", question_key.as_str())
+                }
+                TvFixState::Fixed => ("fixed", ""),
+                TvFixState::Failed { error_key, .. } => ("failed", error_key.as_str()),
+            };
+            let key = (name, step.to_owned());
+            if self.tvfix.as_ref() != Some(&key) {
+                if self.tvfix.is_some() || name != "idle" {
+                    match &tvfix.state {
+                        TvFixState::Failed { error_key, detail } => {
+                            let text = crate::tvfix::view::failure_text(error_key, detail);
+                            tracing::warn!(target: "desk_ui::shown", key = %error_key, text = %text, "tvfix: failed")
+                        }
+                        _ => {
+                            tracing::info!(target: "desk_ui::tvfix", state = name, step, "tvfix: state")
+                        }
+                    }
+                }
+                self.tvfix = Some(key);
+            }
+        }
+        if ptr(report) != self.report_ptr {
+            self.report_ptr = ptr(report);
+            let name = match &report.state {
+                ReportState::Idle => "idle",
+                ReportState::Sending => "sending",
+                ReportState::Sent { .. } => "sent",
+                ReportState::Failed { .. } => "failed",
+                ReportState::Saved { .. } => "saved",
+            };
+            if self.report != Some(name) {
+                if self.report.is_some() || name != "idle" {
+                    match &report.state {
+                        ReportState::Sent { id } => {
+                            tracing::info!(target: "desk_ui::report", id = %id, "report: sent")
+                        }
+                        ReportState::Failed { error_key, .. } => {
+                            tracing::warn!(target: "desk_ui::report", key = %error_key, "report: failed")
+                        }
+                        _ => {
+                            tracing::info!(target: "desk_ui::report", state = name, "report: state")
+                        }
+                    }
+                }
+                self.report = Some(name);
             }
         }
     }
