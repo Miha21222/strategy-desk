@@ -215,6 +215,9 @@ fn run_fix(
                 .request_repaint_after(std::time::Duration::from_secs(3));
         }
         Fix::LaunchTradingView => out.push(Command::LaunchTradingView),
+        // 0.4.0 (desk-app lane, minimal so the workspace builds): the ladder's
+        // screen is the UI agent's (CONTRACTS «Автоисправление TradingView»).
+        Fix::TvAuto => out.push(Command::FixTradingView),
         Fix::PickFolder => {
             if let Some(field) = desk_core::wizard::pick_field(id) {
                 st.pick_folder(field);

@@ -154,6 +154,9 @@ pub enum Fix {
         explain_key: String,
     },
     LaunchTradingView,
+    /// «Автоисправление TradingView» (0.4.0, owner's decision): the ladder of
+    /// `tv_fix`; it closes TradingView only after the owner's yes.
+    TvAuto,
     /// A folder picker; the check says which setting it writes ([`crate::wizard::pick_field`]).
     PickFolder,
     SetCdpPort(u16),
@@ -882,7 +885,11 @@ fn tv_checks(tv: &TvFact, free_port: Option<u16>) -> [Check; 2] {
             "preflight.tv.flagless",
         )
         .var("port", port)
-        .explain("preflight.tv.flaglessNote")
+        .fix(
+            Fix::TvAuto,
+            "preflight.fix.tvAuto",
+            Some("preflight.tv.tvAutoNote"),
+        )
         .done()
     } else if tv.running {
         check(
@@ -892,7 +899,11 @@ fn tv_checks(tv: &TvFact, free_port: Option<u16>) -> [Check; 2] {
         )
         .var("port", port)
         .var("owner", cdp_owner(cdp))
-        .explain("preflight.tv.flaglessNote")
+        .fix(
+            Fix::TvAuto,
+            "preflight.fix.tvAuto",
+            Some("preflight.tv.tvAutoNote"),
+        )
         .done()
     } else {
         check(
@@ -900,7 +911,13 @@ fn tv_checks(tv: &TvFact, free_port: Option<u16>) -> [Check; 2] {
             CheckState::Fail,
             "preflight.tv.notRunning",
         )
-        .fix(Fix::LaunchTradingView, "preflight.fix.launchTv", None)
+        // The ladder starts it too, and also covers a taken port and a
+        // missing TradingView (owner, 30.11: an auto-fix for every row).
+        .fix(
+            Fix::TvAuto,
+            "preflight.fix.tvAuto",
+            Some("preflight.tv.tvAutoNote"),
+        )
         .done()
     };
     // A 200 from /json/version proves nothing: any CDP-speaking app can own the port.
@@ -1610,7 +1627,7 @@ mod tests {
     }
 
     #[test]
-    fn tradingview_not_running_launches_flagless_explains_never_kills() {
+    fn tradingview_not_running_goes_through_the_ladder_too() {
         let [c, _] = tv_checks(
             &TvFact {
                 running: false,
@@ -1619,10 +1636,7 @@ mod tests {
             },
             None,
         );
-        assert_eq!(
-            (c.state, c.fix),
-            (CheckState::Fail, Some(Fix::LaunchTradingView))
-        );
+        assert_eq!((c.state, c.fix), (CheckState::Fail, Some(Fix::TvAuto)));
         let [c, _] = tv_checks(
             &TvFact {
                 running: true,
@@ -1631,14 +1645,16 @@ mod tests {
             },
             None,
         );
+        // 0.4.0 (owner's decision): the flagless copy gets the auto-fix ladder.
         assert_eq!(
             (c.detail_key.as_str(), c.fix, c.note_key.as_deref()),
             (
                 "preflight.tv.flagless",
-                None,
-                Some("preflight.tv.flaglessNote")
+                Some(Fix::TvAuto),
+                Some("preflight.tv.tvAutoNote")
             )
         );
+        assert_eq!(c.fix_label_key.as_deref(), Some("preflight.fix.tvAuto"));
         let [c, _] = tv_checks(
             &TvFact {
                 running: true,
@@ -1693,6 +1709,7 @@ mod tests {
         );
         assert_eq!(tvc.detail_key, "preflight.tv.otherOwner");
         assert!(tvc.vars["owner"].contains("wmux"));
+        assert_eq!(tvc.fix, Some(Fix::TvAuto));
         let [_, free] = tv_checks(
             &TvFact {
                 running: false,
@@ -2089,6 +2106,7 @@ mod tests {
             json(Fix::LaunchTradingView),
             serde_json::json!({"kind": "launch_trading_view"})
         );
+        assert_eq!(json(Fix::TvAuto), serde_json::json!({"kind": "tv_auto"}));
         let copy = Fix::Copy {
             text: "x".into(),
             explain_key: "k".into(),

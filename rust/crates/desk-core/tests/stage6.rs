@@ -97,7 +97,7 @@ mod api {
     }
 
     /// (id, state, fix kind, task) with the Rust spelling: ids snake_case,
-    /// states ok|warn|fail|skipped, fix kinds task|copy|launch_tv|pick_folder|set_cdp_port.
+    /// states ok|warn|fail|skipped, fix kinds task|copy|launch_tv|pick_folder|set_cdp_port|tv_auto.
     pub fn view(c: &Check) -> (String, String, Option<String>, Option<String>) {
         let id = snake(&kebab(&c.id));
         let state = kebab(&c.state);
@@ -108,6 +108,8 @@ mod api {
             Some(Fix::LaunchTradingView) => (Some("launch_tv".into()), None),
             Some(Fix::PickFolder) => (Some("pick_folder".into()), None),
             Some(Fix::SetCdpPort(_)) => (Some("set_cdp_port".into()), None),
+            // 0.4.0: the owner's auto-fix (no Electron counterpart).
+            Some(Fix::TvAuto) => (Some("tv_auto".into()), None),
         };
         (id, state, kind, task)
     }
@@ -224,6 +226,8 @@ fn rust_fix(fix: &Value) -> (Option<String>, Option<String>) {
         Some("launch-tv") => (Some("launch_tv".into()), None),
         Some("pick-file") => (Some("pick_folder".into()), None),
         Some("set-port") => (Some("set_cdp_port".into()), None),
+        // Hand edit of 0.4.0 (owner's decision): no Electron counterpart.
+        Some("tv-auto") => (Some("tv_auto".into()), None),
         _ => (None, None), // explain, set-flag (knowledge base only), none
     }
 }
@@ -337,7 +341,15 @@ fn check_order_is_the_wizard_order() {
 #[test]
 fn fixes_are_the_old_kinds_and_the_port_is_the_free_one() {
     let g = stage6("checks.json");
-    let allowed = ["task", "copy", "launch_tv", "pick_folder", "set_cdp_port"];
+    // + tv_auto (0.4.0): the owner approved the TradingView ladder as an acting fix.
+    let allowed = [
+        "task",
+        "copy",
+        "launch_tv",
+        "pick_folder",
+        "set_cdp_port",
+        "tv_auto",
+    ];
     for c in rows(&g, "cases") {
         let facts = api::facts(merge(&g["base_facts"], &c["facts_patch"]));
         let s = api::settings_from_old(&merge(&g["base_settings"], &c["settings_patch"]));
