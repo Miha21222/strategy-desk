@@ -110,6 +110,17 @@ pub enum DriverEvent {
 - Метки полосы дней (`DayMark`) пока строит desk-app из `MacroIndex`.
 - Точный отрезок окна США в недели рассинхрона часов: 15:00 / 15:30 / 17:30 по Киеву (как в golden `windows.json`, ответ `tz`).
 
+### Решения владельца (30.11, 0.4.0)
+
+- **Новый действующий фикс `Fix::TvAuto`** (проверка `CheckId::Tradingview`, когда TradingView запущен без порта или порт
+  занят чужим): кнопка запускает лестницу «Автоисправление TradingView». Это решение того же рода, что новый инструмент в
+  allowlist: владелец одобрил его сам. Закрыть TradingView лестница может **только после «да»** владельца на вопрос в
+  `NeedsConfirm`; принудительное закрытие — только после второго «да».
+- **`OpenUrl`** открывает адрес в браузере по умолчанию, только из allowlist: `https://www.tradingview.com/…`,
+  `https://tradingview.com/…`, `https://github.com/Miha21222/…`. Любой другой адрес не открывается (журнал, warn).
+- **Отчёт об ошибке** уходит одним HTTPS-запросом на адрес владельца (`report_url` в `rust/packaging/pins.toml`, его
+  Cloudflare Worker `relay/bug-report/`); в exe нет ни одного секрета, ключ Resend живёт только в секретах Worker.
+
 ## Чат (этап 5)
 
 ```rust
@@ -299,3 +310,120 @@ pub fn parse_name(name: &str) -> Option<Parsed>;    // {prefix, started, pid}
   показанной командой, вывод — debug, при ошибке — последние 40 строк warn, итог и мс), смену лампочек,
   запуск TradingView, Планировщик, рантайм, решения обновлений, сохранение настроек (`changed` — имена ключей),
   все шаги run; раз в минуту — сводка публикаций снимка (debug).
+
+## Автоисправление TradingView (0.4.0, desk-core::tv_fix + desk-app::tv_fix)
+
+Кнопка «Исправить» у TradingView (`Fix::TvAuto`, kind `tv_auto`, подпись `preflight.fix.tvAuto`) → `Command::FixTradingView`.
+desk-app проходит лестницу шагов и после каждого публикует `Snapshot::tv_fix`. Решение «что дальше» — чистая функция
+`desk_core::tv_fix::decide(&Memo) -> Action` (таблица, юнит-тесты на каждую ветку); desk-app только собирает факты и
+выполняет действия. Каждый шаг — строка журнала с target `desk_app::tv_fix`.
+
+```rust
+// Command (добавлено)
+FixTradingView,            // запустить лестницу; во время Running/NeedsConfirm — ничего
+TvFixConfirm(bool),        // ответ на NeedsConfirm; в другом состоянии — ничего
+OpenUrl(String),           // браузер по умолчанию, только allowlist (см. «Решения владельца»)
+
+// Snapshot (добавлено)
+pub tv_fix: Arc<TvFixView>,
+
+pub struct TvFixView {
+    pub state: TvFixState,
+    pub steps: Vec<(String, StepOutcome)>,          // ключ шага (tvfix.step.*) и итог, по порядку
+}
+pub enum TvFixState {
+    Idle,
+    Running { step: String },                                       // ключ шага, который идёт сейчас
+    NeedsConfirm { question_key: String, vars: Vec<(String, String)> },
+    Fixed { how_key: String, vars: Vec<(String, String)> },
+    Failed { summary_key: String, vars: Vec<(String, String)>, report: BugContext },
+}
+pub enum StepOutcome { Ok, Failed, Skipped }        // desk_core::tv_fix, serde snake_case
+pub const TV_DESKTOP_URL: &str = "https://www.tradingview.com/desktop/";   // desk_app::tv_fix
+```
+
+Типы: `desk_app::{TvFixView, TvFixState}` (модуль `desk_app::tv_fix`), `StepOutcome` — из `desk_core::tv_fix`.
+
+Лестница (порт = `settings.cdp_port`):
+
+| Шаг | Ключ | Что | Дальше |
+| --- | --- | --- | --- |
+| a | `tvfix.step.probe` | `cdp_probe`, 3 с: отвечает TradingView | да → `Fixed{tvfix.how.already}` |
+| b | `tvfix.step.find_exe` | TradingView.exe (настройка, MSIX, per-user) | нет → `Failed{tvfix.fail.no_exe}`; UI предлагает `OpenUrl(TV_DESKTOP_URL)` |
+| — | `tvfix.step.inspect` | процессы TradingView (главный — без `--type=`) и его `--remote-debugging-port`; владелец порта | |
+| c | `tvfix.step.pick_port` | порт держит не TradingView (или CDP отвечает не TradingView) → первый свободный в 9222..=9240, `settings.cdp_port` сохраняется | нет свободного → `Failed{tvfix.fail.no_free_port}` |
+| d | `tvfix.step.close` | TradingView запущен, у главного процесса нет флага для порта → `NeedsConfirm{tvfix.ask.restart}` → да: `CloseMainWindow` (PowerShell), ждать ≤ 15 с | нет → `Failed{tvfix.fail.declined}` |
+| d' | `tvfix.step.force_close` | не закрылся → `NeedsConfirm{tvfix.ask.force}` → да: `Stop-Process -Force` | нет → `Failed{tvfix.fail.declined}`; жив и после → `Failed{tvfix.fail.cannot_close}` |
+| e | `tvfix.step.launch_shell` | запуск через оболочку (`start_script`), ждать 40 с, пробы по 3 с | порт ответил → `Fixed{tvfix.how.started}` (или `tvfix.how.port_switched{port}` после c) |
+| e' | `tvfix.step.deep_probe` | TradingView с флагом и (по данным ОС) владеет портом, но проба молчит → одна проба 10 с, сырой ответ (первые 2 КБ: строка статуса + заголовки) в журнал | ответил → `Fixed{tvfix.how.slow}`; нет → `Failed{tvfix.fail.port_silent{port}}` |
+| f | `tvfix.step.launch_direct` | после e флага нет: TradingView не запущен → прямой запуск (CreateProcess, старый способ); запущен без флага → `NeedsConfirm{tvfix.ask.restart_direct}` → да: закрыть (мягко, затем принудительно) и прямой запуск | порт ответил → `Fixed{tvfix.how.direct}`; иначе `Failed{tvfix.fail.no_flag}`; нет → `Failed{tvfix.fail.declined}` |
+| — | | флаг есть, но порт держит другой процесс | `Failed{tvfix.fail.port_taken{port, owner}}` |
+
+- i18n-ключи (UI пишет русские строки): шаги `tvfix.step.{probe, find_exe, inspect, pick_port, close, force_close,
+  launch_shell, deep_probe, launch_direct}`; вопросы `tvfix.ask.{restart, force, restart_direct}`; итоги
+  `tvfix.how.{already, started, port_switched, slow, direct}`; провалы `tvfix.fail.{no_exe, declined, no_free_port,
+  cannot_close, port_silent, no_flag, port_taken}`. Тексты вопросов (решение владельца): restart — «Закрыть TradingView и
+  открыть заново с портом? Вкладки и разметка сохранятся»; force — «TradingView не закрылся за 15 секунд. Закрыть
+  принудительно?»; restart_direct — «TradingView открылся без порта. Закрыть его и запустить другим способом?».
+- `Failed.report` — готовый `BugContext` для «Отчёта об ошибке» (UI предлагает «Отправить отчёт» с черновиком
+  `draft_from(&report)`).
+- После `Fixed` / `Failed` desk-app сам обновляет лампочки и проверки. Новая лестница начинается с пустыми `steps`.
+
+## Отчёт об ошибке (0.4.0, desk-app::report + relay/bug-report)
+
+```rust
+// Command (добавлено)
+SendBugReport(Box<BugReport>),            // один HTTPS POST на report_url
+SaveBugReport(Box<BugReport>, PathBuf),   // тот же отчёт zip-файлом по выбранному пути (запасной путь)
+
+// Snapshot (добавлено)
+pub report: Arc<ReportView>,
+
+pub struct BugReport {
+    pub subject: String,                  // непустой, ≤ 200 символов
+    pub body: String,                     // ≤ 20 000 символов
+    pub reply_to: Option<String>,         // e-mail для ответа; пусто = None
+    pub screenshots: Vec<PathBuf>,        // png/jpg/jpeg/webp, ≤ 5 файлов, ≤ 5 МБ каждый
+    pub include_journal: bool,
+    pub context: Option<BugContext>,
+}
+pub struct BugContext {                   // Serialize/Deserialize
+    pub title_hint: String,               // ключ итога (tvfix.fail.*) или пусто
+    pub steps: Vec<(String, StepOutcome)>,
+    pub journal_excerpt: Vec<String>,     // ≤ 200 последних строк этой сессии, через редактор
+    pub version: String,
+    pub os: String,
+}
+pub struct ReportView { pub state: ReportState }
+pub enum ReportState {
+    Idle,
+    Sending,                              // и для SaveBugReport
+    Sent { id: String },
+    Saved { path: PathBuf },
+    Failed { error_key: String, detail: String },
+}
+pub fn draft_from(ctx: &BugContext) -> (String, String);   // desk_app::report, чистая
+pub fn report_configured() -> bool;                         // report_url не пуст
+```
+
+- Типы: `desk_app::{BugReport, BugContext, ReportView, ReportState}` (модуль `desk_app::report`).
+- `draft_from`: тема «Strategy Desk 0.4.0 · TradingView: порт не ответил» (версия + фраза по `title_hint`), тело —
+  коротко по-русски: что пробовали (шаги с итогом), что не вышло, версия и ОС, 10 главных строк журнала (warn/error
+  в первую очередь). Владелец читает его глазами перед отправкой и правит.
+- Журнал (`include_journal`): одно вложение `journal.jsonl` — прошлая сессия того же вида, затем текущая, каждая
+  ещё раз через редактор; вместе не больше 2 МБ (обрезается начало, текущая в приоритете). Никогда — vault, настройки,
+  секреты.
+- Проверки до отправки (ключ ошибки → `Failed`): `report.error.{subject_empty, too_long, reply_to, too_many_files,
+  bad_type, file_too_large, read, too_large}` (`detail` — имя файла или размер); весь запрос ≤ 18 МБ.
+- Транспорт: `POST <report_url>`, `multipart/form-data`: поля `subject`, `body`, `reply_to`?, `version`, `os`,
+  `context`? (JSON BugContext), файлы `journal` (journal.jsonl) и `screenshot` (×n, с именем и типом). Заголовок
+  `X-Desk-Version`. Таймаут 30 с. Ответ `200 {"id": "…"}` → `Sent{id}`; 429 → `report.error.rate_limited`; иной код →
+  `report.error.server` (detail = код); сеть → `fetch.error.network`.
+- `report_url` пуст (сборка без Worker) → `Failed{report.error.not_configured}`, UI предлагает «Сохранить в файл».
+- `SaveBugReport`: zip (report.txt с темой и текстом, context.json, journal.jsonl, скриншоты) → `Saved{path}`; ошибка →
+  `report.error.save`.
+- Worker (`relay/bug-report/`): только `POST /report`; ≤ 20 МБ всего, ≤ 6 файлов, обязательны `subject`, `body` и
+  заголовок `X-Desk-Version`; лимит 5 в час и 20 в сутки на IP (KV); письмо через Resend (`RESEND_API_KEY` — секрет
+  Worker, `REPORT_TO` — переменная) с темой `[Strategy Desk] <subject>`, вложениями base64 и `reply_to`; тела запросов
+  не логирует. Ответы: 200 `{"id"}`, 400 `{"error": "bad_request"}`, 413 `{"error": "too_large"}`, 429
+  `{"error": "rate_limited"}`, 502 `{"error": "mail_failed"}`.
