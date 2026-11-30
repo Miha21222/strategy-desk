@@ -35,6 +35,7 @@ pub mod schedule;
 pub mod settings;
 pub mod shots;
 pub mod stats;
+pub mod tv_fix;
 pub mod vault;
 pub mod windows;
 pub mod wizard;

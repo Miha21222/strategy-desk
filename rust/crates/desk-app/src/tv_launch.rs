@@ -114,7 +114,8 @@ pub fn start_script(exe: &Path, port: u16) -> String {
     )
 }
 
-fn start(exe: &Path, port: u16) -> std::io::Result<std::process::Child> {
+/// The shell start (e of the auto-fix ladder, and `launch`).
+pub fn start(exe: &Path, port: u16) -> std::io::Result<std::process::Child> {
     let mut cmd = if cfg!(windows) {
         let mut c = std::process::Command::new("powershell");
         c.args([
@@ -139,6 +140,18 @@ fn start(exe: &Path, port: u16) -> std::io::Result<std::process::Child> {
         // shell; TradingView itself is the shell's child, not ours.
         cmd.creation_flags(0x0800_0000);
     }
+    cmd.spawn()
+}
+
+/// The old way (f of the ladder): CreateProcess on the exe itself, the flag
+/// as its argument. Kept as the last resort: on TradingView 3.5 it brought
+/// the window up without the port (see [`start_script`]).
+pub fn start_direct(exe: &Path, port: u16) -> std::io::Result<std::process::Child> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(flag(port))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     cmd.spawn()
 }
 
@@ -196,6 +209,14 @@ pub async fn launch(port: u16, configured: &str, wait: Duration) -> Result<Launc
 /// TradingView's processes with their command lines (whether the flag
 /// reached the main process). Command lines hold no secret here.
 pub fn tv_processes() -> Vec<String> {
+    tv_process_list()
+        .into_iter()
+        .map(|(pid, cmd)| format!("{pid} {cmd}"))
+        .collect()
+}
+
+/// TradingView's processes: (pid, command line).
+pub fn tv_process_list() -> Vec<(u32, String)> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut sys = System::new();
     sys.refresh_processes_specifics(
@@ -212,14 +233,14 @@ pub fn tv_processes() -> Vec<String> {
                 .iter()
                 .map(|a| a.to_string_lossy().into_owned())
                 .collect();
-            format!("{} {}", p.pid(), cmd.join(" "))
+            (p.pid().as_u32(), cmd.join(" "))
         })
         .take(12)
         .collect()
 }
 
 /// Which process listens on the port (Windows: `Get-NetTCPConnection`).
-async fn port_owner(port: u16) -> Option<String> {
+pub async fn port_owner(port: u16) -> Option<String> {
     if !cfg!(windows) {
         return None;
     }

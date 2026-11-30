@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# The bug-report relay test fixture: exact bytes, CRLF inside (multipart).
+relay/bug-report/sample.multipart binary
