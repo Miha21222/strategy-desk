@@ -911,7 +911,13 @@ fn tv_checks(tv: &TvFact, free_port: Option<u16>) -> [Check; 2] {
             CheckState::Fail,
             "preflight.tv.notRunning",
         )
-        .fix(Fix::LaunchTradingView, "preflight.fix.launchTv", None)
+        // The ladder starts it too, and also covers a taken port and a
+        // missing TradingView (owner, 30.11: an auto-fix for every row).
+        .fix(
+            Fix::TvAuto,
+            "preflight.fix.tvAuto",
+            Some("preflight.tv.tvAutoNote"),
+        )
         .done()
     };
     // A 200 from /json/version proves nothing: any CDP-speaking app can own the port.
@@ -1621,7 +1627,7 @@ mod tests {
     }
 
     #[test]
-    fn tradingview_not_running_launches_flagless_explains_never_kills() {
+    fn tradingview_not_running_goes_through_the_ladder_too() {
         let [c, _] = tv_checks(
             &TvFact {
                 running: false,
@@ -1630,10 +1636,7 @@ mod tests {
             },
             None,
         );
-        assert_eq!(
-            (c.state, c.fix),
-            (CheckState::Fail, Some(Fix::LaunchTradingView))
-        );
+        assert_eq!((c.state, c.fix), (CheckState::Fail, Some(Fix::TvAuto)));
         let [c, _] = tv_checks(
             &TvFact {
                 running: true,
