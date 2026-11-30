@@ -35,4 +35,4 @@ uv_linux_sha256 = "7cc9c41b43d583e34c781fd3446405b06e9c5fa2db468ce2a534d353db642
 # (`wrangler deploy` prints its address; add `/report`). Empty = this build sends no
 # reports and the desk offers «Сохранить в файл» instead. No secret goes here: the
 # mail key lives in the Worker's secrets.
-report_url = ""
+report_url = "https://strategy-desk-bug-report.mihavitrik.workers.dev/report"
