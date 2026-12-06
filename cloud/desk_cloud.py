@@ -218,7 +218,13 @@ def structure(bs: list[Bar], n: int = 2):
     aligned = (closes[-1] > closes[0]) if last_dir == "LONG" else (closes[-1] < closes[0])
     strength = 1.0 if (age <= 8 and aligned) else 0.6 if aligned else 0.3
     word = "вверх" if last_dir == "LONG" else "вниз"
-    return last_dir, strength, f"последний слом {word}, {age} бар(ов) назад"
+    return last_dir, strength, f"последний слом {word}, {plural(age, 'бар', 'бара', 'баров')} назад"
+
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    k = n % 100
+    w = many if 11 <= k <= 14 else one if n % 10 == 1 else few if 2 <= n % 10 <= 4 else many
+    return f"{n} {w}"
 
 
 def pct(a, b):
@@ -282,7 +288,7 @@ def compute_window(raw: dict, region: str, d: date, now: datetime) -> dict:
         if at_close:
             r = cash_close / at_close[-1].c
             m15 = m15 + [Bar(b.t, b.o * r, b.h * r, b.l * r, b.c * r) for b in px if b.t >= close_t]
-            proxy_note = " (ночь — оценка по фьючерсу S&P)"
+            proxy_note = " (ночь оценена по фьючерсу S&P)"
     h4 = h4_from_h1(h1)
     price = m15[-1].c
     cash_hi = max((b.h for b in sess), default=prev.h)
@@ -304,15 +310,15 @@ def compute_window(raw: dict, region: str, d: date, now: datetime) -> dict:
 
     # context of the day
     if prev.h > prev2.h and prev.c < prev2.h:
-        f["bias_a"] = ("SHORT", 1.0, f"вчера сняли позавчерашний максимум {fmt(prev2.h)} и закрылись ниже — точка A для шорта")
+        f["bias_a"] = ("SHORT", 1.0, f"вчера сняли позавчерашний максимум {fmt(prev2.h)} и закрылись ниже, это точка A для шорта")
     elif prev.l < prev2.l and prev.c > prev2.l:
-        f["bias_a"] = ("LONG", 1.0, f"вчера сняли позавчерашний минимум {fmt(prev2.l)} и закрылись выше — точка A для лонга")
+        f["bias_a"] = ("LONG", 1.0, f"вчера сняли позавчерашний минимум {fmt(prev2.l)} и закрылись выше, это точка A для лонга")
     elif prev.c > prev2.h:
-        f["bias_a"] = ("LONG", 0.6, "вчера закрылись выше позавчерашнего максимума — продолжение вверх")
+        f["bias_a"] = ("LONG", 0.6, "вчера закрылись выше позавчерашнего максимума, продолжение вверх")
     elif prev.c < prev2.l:
-        f["bias_a"] = ("SHORT", 0.6, "вчера закрылись ниже позавчерашнего минимума — продолжение вниз")
+        f["bias_a"] = ("SHORT", 0.6, "вчера закрылись ниже позавчерашнего минимума, продолжение вниз")
     else:
-        f["bias_a"] = ("", 0.0, "вчера день внутри позавчерашнего — точки A нет")
+        f["bias_a"] = ("", 0.0, "вчера день внутри позавчерашнего, точки A нет")
     for fid, bs, tf in (("d1_flow", d1[-60:], "D1"), ("h4_flow", h4[-60:], "H4"), ("h1_flow", h1[-60:], "H1")):
         s, st, why = structure(bs)
         f[fid] = (s, st, f"{tf}: {why}")
@@ -320,9 +326,9 @@ def compute_window(raw: dict, region: str, d: date, now: datetime) -> dict:
     hi, lo = max(b.h for b in rng), min(b.l for b in rng)
     pos = (price - lo) / (hi - lo) if hi > lo else 0.5
     if pos > 0.6:
-        f["dr_zone"] = ("SHORT", round(clamp01((pos - 0.5) * 2), 2), f"цена в верхней части диапазона H4 ({pos:.0%}) — Premium")
+        f["dr_zone"] = ("SHORT", round(clamp01((pos - 0.5) * 2), 2), f"цена в верхней части диапазона H4 ({pos:.0%}), Premium")
     elif pos < 0.4:
-        f["dr_zone"] = ("LONG", round(clamp01((0.5 - pos) * 2), 2), f"цена в нижней части диапазона H4 ({pos:.0%}) — Discount")
+        f["dr_zone"] = ("LONG", round(clamp01((0.5 - pos) * 2), 2), f"цена в нижней части диапазона H4 ({pos:.0%}), Discount")
     else:
         f["dr_zone"] = ("", 0.0, f"цена в середине диапазона H4 ({pos:.0%})")
 
@@ -671,13 +677,29 @@ def cmd_calendar(a):
     d = date.fromisoformat(a.date) if a.date else datetime.now(KYIV).date()
     evs = []
     for feed in ("thisweek", "nextweek"):
-        try:
-            req = urllib.request.Request(f"https://nfs.faireconomy.media/ff_calendar_{feed}.json", headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=25) as r:
-                evs += json.load(r)
-        except Exception as e:  # noqa: BLE001 - nextweek is published late in the week
+        # The feed rate-limits shared cloud IPs (HTTP 429): keep the last good copy for 6 hours and fall back to it.
+        cache = DIR / f"calendar/ff_{feed}.json"
+        fresh = cache.exists() and time.time() - cache.stat().st_mtime < 6 * 3600
+        got = None
+        if not fresh:
+            for attempt in range(3):
+                try:
+                    req = urllib.request.Request(f"https://nfs.faireconomy.media/ff_calendar_{feed}.json",
+                                                 headers={"User-Agent": UA})
+                    with urllib.request.urlopen(req, timeout=25) as r:
+                        got = json.load(r)
+                    save(f"calendar/ff_{feed}.json", got)
+                    break
+                except Exception as e:  # noqa: BLE001 - nextweek is published late in the week
+                    err = e
+                    time.sleep(10 * (attempt + 1) if "429" in str(e) else 1)
+        if got is None and cache.exists():
+            got = json.loads(cache.read_text(encoding="utf-8"))
+        if got is None:
             if feed == "thisweek":
-                evs.append({"error": f"{feed}: {e}"})
+                evs.append({"error": f"{feed}: {err}; take the day's events from WebSearch"})
+            continue
+        evs += got
     out, seen = [], set()
     for e in evs:
         if "error" in e:
