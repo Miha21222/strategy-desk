@@ -147,11 +147,11 @@ impl PlanMode {
     }
 }
 
-/// The Task Scheduler minutes of «План дня» (Kyiv), the ones the laptop's
-/// Claude task had (owner, 08.12.2026): 08:30 Europe, 14:30 and 15:30 USA
-/// (the second one catches a PC that slept or a first run that failed; the
-/// skill says «запуск не нужен» when the plan is already there), 20:30 reviews.
-pub const PLAN_TIMES: [(u32, u32); 4] = [(8, 30), (14, 30), (15, 30), (20, 30)];
+/// The Task Scheduler minutes of «План дня» (Kyiv): 08:30 Europe, 15:30 USA
+/// (after the 15:30 US data, before the 16:30 open), 20:30 reviews. The
+/// laptop's Claude task also had a 14:30 draft of the US plan; the owner
+/// dropped it on 08.12.2026 («не нужен»).
+pub const PLAN_TIMES: [(u32, u32); 3] = [(8, 30), (15, 30), (20, 30)];
 
 /// «Strategy Desk Plan 0830».
 pub fn plan_task_name(h: u32, m: u32) -> String {

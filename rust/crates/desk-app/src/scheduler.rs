@@ -278,7 +278,7 @@ mod tests {
     #[test]
     fn plan_jobs_wake_the_pc() {
         let s = register_script(Path::new(r"C:\x\strategy-desk.exe"), &runs(), true);
-        for n in ["0830", "1430", "1530", "2030"] {
+        for n in ["0830", "1530", "2030"] {
             assert!(
                 s.contains(&format!("-TaskName 'Strategy Desk Plan {n}'")),
                 "{n}: {s}"
@@ -287,7 +287,8 @@ mod tests {
         assert!(s.contains("-Argument 'run --task plan'"));
         assert!(s.contains("-WakeToRun"));
         let plan_jobs = s.lines().filter(|l| l.contains("-Settings $sp")).count();
-        assert_eq!(plan_jobs, 4);
+        assert_eq!(plan_jobs, 3);
+        assert!(!s.contains("1430"), "no 14:30 draft run (owner, 08.12)");
     }
 
     #[test]

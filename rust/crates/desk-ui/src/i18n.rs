@@ -77,7 +77,7 @@ pub(crate) static THESIS: &[(&str, &str)] = &[
 pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.ott.title", "Траектория ОТТ"),
     ("desk.ott.none.eu", "Плана скилла на окно Европы нет. Скилл строит его в 08:30"),
-    ("desk.ott.none.us", "Плана скилла на окно США нет. Скилл строит его в 14:30"),
+    ("desk.ott.none.us", "Плана скилла на окно США нет. Скилл строит его в 15:30"),
     ("desk.ott.test", "тестовый прогон"),
     ("desk.ott.skipped", "План пропущен: {why}"),
     ("desk.ott.window", "Окно {w}: {side}"),
@@ -123,7 +123,7 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.ott.runDone", "Запуск закончен"),
     (
         "desk.ott.schedule",
-        "План дня (скилл daily-trading-plan) · 08:30, 14:30, 15:30, 20:30, будит компьютер",
+        "План дня (скилл daily-trading-plan) · 08:30, 15:30, 20:30, будит компьютер",
     ),
     ("desk.soon", "Появится в следующих версиях"),
     ("desk.tab.help", "Справка"),

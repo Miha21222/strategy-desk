@@ -55,7 +55,7 @@ pub struct ScheduleSettings {
     /// The whole schedule is on (the Task Scheduler jobs should exist).
     #[serde(deserialize_with = "lenient::de")]
     pub enabled: bool,
-    /// «План дня»: the daily-trading-plan skill at 08:30, 14:30, 15:30 and
+    /// «План дня»: the daily-trading-plan skill at 08:30, 15:30 and
     /// 20:30 (0.5). Off unless switched on: it drives TradingView and the
     /// IB Setups indicator, which not every desk has.
     #[serde(deserialize_with = "lenient::de")]
