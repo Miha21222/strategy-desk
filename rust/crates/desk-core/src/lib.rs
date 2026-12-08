@@ -21,6 +21,7 @@
 //! | [`schedule`] | the Task Scheduler jobs and which window a firing is for (TZ items 18, 21) |
 //! | [`wizard`] | `src/renderer/setup.ts`: pages, skips, limitation notes, auto-started tasks |
 //! | [`owner`] | `writeHumanRead` / `writeDayAnswers` (pure half: the record and its text) |
+//! | [`ott`] | «Траектория ОТТ»: the daily-trading-plan skill's plan files (new in 0.5) |
 //! | [`js`] | the JavaScript semantics the TS relied on (`String()`, `trim`, `Math.round`, …) |
 
 pub mod day;
@@ -28,6 +29,7 @@ pub mod gauge;
 pub mod js;
 pub mod names;
 pub mod normalize;
+pub mod ott;
 pub mod owner;
 pub mod preflight;
 pub mod prompts;

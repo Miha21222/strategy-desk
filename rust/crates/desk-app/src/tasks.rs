@@ -35,6 +35,7 @@ pub fn timeout(id: TaskId) -> Duration {
         TaskId::SessionCheck => min(1),
         TaskId::SchedulerRegister => min(2),
         TaskId::SchedulerUnregister => min(1),
+        TaskId::PlanNow => min(125),
     }
 }
 
@@ -322,6 +323,25 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
                 fetch: None,
             })
         }
+        TaskId::PlanNow => {
+            // The same headless run the Task Scheduler starts; its log is
+            // `<data>/logs/run-<D>-plan.log`, the screen redraws from the
+            // files the skill writes.
+            let exe = c.exe.ok_or("task.refused.no_exe")?;
+            let spec = SpawnSpec {
+                program: exe.to_path_buf(),
+                args: vec!["run".into(), "--task".into(), "plan".into()],
+            };
+            Ok(Plan::Spawn {
+                shown: spec.display(),
+                spec,
+                env: BTreeMap::new(),
+                cwd,
+                stdin: false,
+                after: After::Nothing,
+                fetch: None,
+            })
+        }
         TaskId::SchedulerRegister | TaskId::SchedulerUnregister => {
             if !windows {
                 return Err("task.refused.windows_only");
@@ -335,6 +355,7 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
                     scheduler::register_script(
                         exe,
                         &desk_core::schedule::triggers(today, c.settings),
+                        c.settings.schedule.plan,
                     ),
                     After::ScheduleOn,
                 )

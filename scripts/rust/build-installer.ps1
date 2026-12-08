@@ -602,7 +602,7 @@ $setup = Join-Path $outDir $name
 $nsArgs = @(
     '-WX', '-V2',
     "/DVERSION=$Version", "/DVI_VERSION=$viVersion",
-    "/DSRC_EXE=$exe", "/DSRC_TVMCP=$payload", "/DOUT_FILE=$setup",
+    "/DSRC_EXE=$exe", "/DSRC_TVMCP=$payload", "/DSRC_SKILLS=$(Join-Path $root 'skills')", "/DOUT_FILE=$setup",
     "/DSD_DIRNAME=$DirName"
 )
 $icon = Join-Path $rust 'packaging\icon.ico'

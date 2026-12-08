@@ -288,6 +288,22 @@ pub fn schedule_editor(
                 ui.end_row();
             }
         });
+    // «План дня» (0.5): the daily-trading-plan skill, its own minutes.
+    let mut plan = cur.plan;
+    if ui
+        .add_enabled(
+            !busy,
+            egui::Checkbox::new(&mut plan, txt(t("desk.ott.schedule"), text::BASE, p.fg)),
+        )
+        .changed()
+    {
+        out.push(Command::SaveSettings(
+            conn.edited(|s| s.schedule.plan = plan),
+        ));
+        if cur.enabled {
+            out.push(Command::RunTask(TaskId::SchedulerRegister));
+        }
+    }
     ui.label(txt(t("conn.set.scheduleTimes"), text::SM, p.fg_muted));
     let items = [
         (t("conn.set.scheduleOff"), Tone::Bad),

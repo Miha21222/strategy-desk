@@ -520,7 +520,13 @@ pub fn legend(ui: &mut Ui, p: &Palette, items: &[ShotLegend], size: f32) {
 }
 
 /// A picture as a button: click opens the magnifier.
-fn frame(ui: &mut Ui, p: &Palette, view: ShotView, shot: &MacroShot, width: f32) -> bool {
+pub(crate) fn frame(
+    ui: &mut Ui,
+    p: &Palette,
+    view: ShotView,
+    shot: &MacroShot,
+    width: f32,
+) -> bool {
     let label = shot_tab_label(&shot.tf, &shot.title, &shot.name);
     let size = match view {
         ShotView::Ready(t) => vec2(width, width * t.size.y / t.size.x.max(1.0)),

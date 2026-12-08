@@ -92,13 +92,19 @@ pub fn claude_args(window: WindowId, date: NaiveDate) -> Vec<String> {
 
 /// `<logs>/run.lock`: one run at a time. A lock older than the run timeout
 /// is a crashed run's and is taken over.
-struct RunLock {
+pub(crate) struct RunLock {
     path: PathBuf,
 }
 
 impl RunLock {
     fn take(dir: &Path, now: DateTime<Utc>) -> Option<Self> {
-        let path = dir.join("run.lock");
+        Self::take_named(dir, "run.lock", now)
+    }
+
+    /// The same lock under another name (`plan.lock`: a plan run and a
+    /// review never wait for each other).
+    pub(crate) fn take_named(dir: &Path, name: &str, now: DateTime<Utc>) -> Option<Self> {
+        let path = dir.join(name);
         let _ = std::fs::create_dir_all(dir);
         for _ in 0..2 {
             match std::fs::File::create_new(&path) {
@@ -143,18 +149,15 @@ impl Drop for RunLock {
     }
 }
 
-struct Log {
+pub(crate) struct Log {
     file: Option<std::fs::File>,
 }
 
 impl Log {
-    fn open(data: &Path, date: NaiveDate, w: WindowId) -> (Self, PathBuf) {
+    /// `<logs>/run-<D>-<tag>.log`; tag = the window, or `plan`.
+    pub(crate) fn open(data: &Path, date: NaiveDate, tag: &str) -> (Self, PathBuf) {
         let dir = paths::logs_dir(data);
-        let path = dir.join(format!(
-            "run-{}-{}.log",
-            date.format("%Y-%m-%d"),
-            w.as_str()
-        ));
+        let path = dir.join(format!("run-{}-{tag}.log", date.format("%Y-%m-%d")));
         let file = std::fs::create_dir_all(&dir)
             .and_then(|_| {
                 std::fs::OpenOptions::new()
@@ -166,7 +169,7 @@ impl Log {
         (Self { file }, path)
     }
 
-    fn line(&mut self, s: &str) {
+    pub(crate) fn line(&mut self, s: &str) {
         if let Some(f) = self.file.as_mut() {
             let _ = writeln!(f, "{s}");
         }
@@ -202,7 +205,7 @@ pub fn run(a: RunArgs<'_>) -> i32 {
     );
     let today = a.now.with_timezone(&chrono_tz::Europe::Kyiv).date_naive();
     let date = a.date.unwrap_or(today);
-    let (mut log, _) = Log::open(&data, date, a.window);
+    let (mut log, _) = Log::open(&data, date, a.window.as_str());
     log.line(&format!(
         "== {} run --window {}{}",
         a.now.to_rfc3339(),
@@ -316,17 +319,46 @@ pub fn run(a: RunArgs<'_>) -> i32 {
         timeout_s = RUN_TIMEOUT.as_secs(),
         "run: spawning claude"
     );
-    let mut cmd = Command::new(&claude);
-    cmd.args(&launch.program_args)
-        .args(&argv)
-        .current_dir(&vault)
+    drive(
+        &Drive {
+            claude: &claude,
+            program_args: &launch.program_args,
+            argv: &argv,
+            cwd: &vault,
+            env: &env,
+            timeout: RUN_TIMEOUT,
+        },
+        &mut log,
+        t0,
+    )
+}
+
+/// One `claude -p` process to its end.
+pub(crate) struct Drive<'a> {
+    pub claude: &'a Path,
+    pub program_args: &'a [String],
+    pub argv: &'a [String],
+    pub cwd: &'a Path,
+    pub env: &'a BTreeMap<String, String>,
+    pub timeout: Duration,
+}
+
+/// Spawn claude, stream its answer into the log, kill it after `timeout`.
+/// Exit code 0/1.
+pub(crate) fn drive(d: &Drive<'_>, log: &mut Log, t0: std::time::Instant) -> i32 {
+    let (claude, vault, env) = (d.claude, d.cwd, d.env);
+    let run_timeout = d.timeout;
+    let mut cmd = Command::new(claude);
+    cmd.args(d.program_args)
+        .args(d.argv)
+        .current_dir(vault)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     for k in AUTH_ENV_REMOVED {
         cmd.env_remove(k);
     }
-    cmd.envs(&env);
+    cmd.envs(env);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -361,10 +393,10 @@ pub fn run(a: RunArgs<'_>) -> i32 {
             std::sync::Arc::clone(&timed_out),
         );
         std::thread::spawn(move || {
-            if done_rx.recv_timeout(RUN_TIMEOUT).is_err() {
+            if done_rx.recv_timeout(run_timeout).is_err() {
                 timed_out.store(true, std::sync::atomic::Ordering::SeqCst);
                 tracing::error!(
-                    timeout_s = RUN_TIMEOUT.as_secs(),
+                    timeout_s = run_timeout.as_secs(),
                     "run: watchdog, the review ran too long: killing claude"
                 );
                 // A poisoned lock still holds the child; kill it anyway.

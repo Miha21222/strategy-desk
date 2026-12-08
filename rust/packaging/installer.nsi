@@ -53,6 +53,9 @@ SetCompressor /SOLID lzma
 !ifndef SRC_EXE
   !error "SRC_EXE is required (the release strategy-desk.exe)"
 !endif
+!ifndef SRC_SKILLS
+  !error "SRC_SKILLS is required (the repo's skills folder)"
+!endif
 !ifndef SRC_TVMCP
   !error "SRC_TVMCP is required (the staged tvmcp payload folder)"
 !endif
@@ -147,6 +150,11 @@ Section "!${SD_DIRNAME}" SecMain
   File "/oname=${EXE}" "${SRC_EXE}"
   SetOutPath "$INSTDIR\tvmcp"
   File /r "${SRC_TVMCP}\*"
+  ; 0.5: the daily-trading-plan skill. strategy-desk.exe copies it into
+  ; %USERPROFILE%\.tvmcp\skill_restore on a plan run, keeping LESSONS.md.
+  RMDir /r "$INSTDIR\skills"
+  SetOutPath "$INSTDIR\skills\daily-trading-plan"
+  File /r "${SRC_SKILLS}\daily-trading-plan\*"
   SetOutPath "$INSTDIR"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -239,6 +247,7 @@ Section "Uninstall"
 
   Delete "$INSTDIR\${EXE}"
   RMDir /r "$INSTDIR\tvmcp"
+  RMDir /r "$INSTDIR\skills"
   Delete "$INSTDIR\uninstall.exe"
   ; Not /r: whatever the owner put here himself stays, and so does the folder.
   RMDir "$INSTDIR"

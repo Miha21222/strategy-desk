@@ -118,6 +118,61 @@ pub fn due_window(now: DateTime<Utc>, settings: &Settings) -> Option<WindowId> {
     })
 }
 
+// ---------------------------------------------------------------- «План дня» (0.5)
+
+/// What a run of the daily-trading-plan skill does, by the Kyiv clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+pub enum PlanMode {
+    /// Morning: yesterday's FDAX/FESX reviews, today's Europe plan.
+    Eu,
+    /// Afternoon: yesterday's ES/NQ reviews, today's US plan.
+    Us,
+    /// Evening: only the reviews not done in the day.
+    Review,
+}
+
+impl PlanMode {
+    pub const ALL: [PlanMode; 3] = [PlanMode::Eu, PlanMode::Us, PlanMode::Review];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PlanMode::Eu => "eu",
+            PlanMode::Us => "us",
+            PlanMode::Review => "review",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<PlanMode> {
+        PlanMode::ALL.into_iter().find(|m| m.as_str() == s)
+    }
+}
+
+/// The Task Scheduler minutes of «План дня» (Kyiv), the ones the laptop's
+/// Claude task had (owner, 08.12.2026): 08:30 Europe, 14:30 and 15:30 USA
+/// (the second one catches a PC that slept or a first run that failed; the
+/// skill says «запуск не нужен» when the plan is already there), 20:30 reviews.
+pub const PLAN_TIMES: [(u32, u32); 4] = [(8, 30), (14, 30), (15, 30), (20, 30)];
+
+/// «Strategy Desk Plan 0830».
+pub fn plan_task_name(h: u32, m: u32) -> String {
+    format!("{TASK_PREFIX}Plan {h:02}{m:02}")
+}
+
+/// The mode by the Kyiv wall clock (the rule of the laptop task): before
+/// 12:00 Europe, 14:00–16:30 USA, from 20:00 the reviews; otherwise nothing.
+pub fn plan_mode(local: NaiveTime) -> Option<PlanMode> {
+    let hm = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap_or_default();
+    if local < hm(12, 0) {
+        Some(PlanMode::Eu)
+    } else if local >= hm(14, 0) && local < hm(16, 30) {
+        Some(PlanMode::Us)
+    } else if local >= hm(20, 0) {
+        Some(PlanMode::Review)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,5 +372,19 @@ mod tests {
         );
         assert_eq!(due_window(fire(d("2026-11-28"), t("09:30")), &on()), None);
         assert_eq!(due_window(fire(d("2026-11-29"), t("20:00")), &on()), None);
+    }
+
+    #[test]
+    fn plan_mode_by_the_clock() {
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        assert_eq!(plan_mode(t(8, 30)), Some(PlanMode::Eu));
+        assert_eq!(plan_mode(t(11, 59)), Some(PlanMode::Eu));
+        assert_eq!(plan_mode(t(12, 0)), None);
+        assert_eq!(plan_mode(t(14, 30)), Some(PlanMode::Us));
+        assert_eq!(plan_mode(t(15, 30)), Some(PlanMode::Us));
+        assert_eq!(plan_mode(t(16, 30)), None);
+        assert_eq!(plan_mode(t(20, 30)), Some(PlanMode::Review));
+        assert_eq!(plan_task_name(8, 30), "Strategy Desk Plan 0830");
+        assert_eq!(PlanMode::parse("us"), Some(PlanMode::Us));
     }
 }
