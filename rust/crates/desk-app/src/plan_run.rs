@@ -50,6 +50,15 @@ pub const PLAN_ALLOWED: &[&str] = &[
     "TodoWrite",
 ];
 
+/// `DESK_PLAN_TEST`: set for a test run by hand.
+pub const TEST_ENV: &str = "DESK_PLAN_TEST";
+
+/// What a test run adds to the prompt.
+pub const TEST_NOTE: &str = "
+
+ТЕСТОВЫЙ ПРОГОН (запрошен Майклом вручную). Строй план на {DATE} полностью, даже если окно уже прошло или файл плана уже есть: правила пропуска и «запуск не нужен» в этом прогоне не действуют. Анализ веди по графику как на момент до открытия окна, исход окна в план не подставляй. В ott-файл поставь \"test\": true. BIAS в индикатор не ставь, алерты не создавай и не удаляй, tv_ind.py set не вызывай, в Telegram не отправляй. Разбор вчерашних планов в этом прогоне не делай.
+";
+
 /// The skill's folder name, in the installer and in the working place.
 pub const SKILL_NAME: &str = "daily-trading-plan";
 
@@ -337,7 +346,7 @@ pub fn run_plan(a: PlanArgs<'_>) -> i32 {
     } else {
         settings.tvmcp_path.trim().to_owned()
     };
-    let text = prompt(
+    let mut text = prompt(
         mode,
         date,
         &local.format("%Y-%m-%d %H:%M").to_string(),
@@ -346,6 +355,12 @@ pub fn run_plan(a: PlanArgs<'_>) -> i32 {
         &tvmcp,
         settings.cdp_port,
     );
+    // A dry run by hand (`DESK_PLAN_TEST=1`): the plan of a past window, to
+    // see it in the desk, without touching the live indicator or Telegram.
+    if std::env::var_os(TEST_ENV).is_some() {
+        log.line("test run: past window allowed, no BIAS, alerts or Telegram");
+        text.push_str(&TEST_NOTE.replace("{DATE}", &date.format("%Y-%m-%d").to_string()));
+    }
     let mut env: BTreeMap<String, String> = built.env;
     env.extend(launch.env.clone());
     // The skill never needs the TradingView cookie: it reads the charts by CDP.
