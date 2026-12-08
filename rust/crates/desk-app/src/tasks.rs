@@ -330,7 +330,21 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
             let exe = c.exe.ok_or("task.refused.no_exe")?;
             let spec = SpawnSpec {
                 program: exe.to_path_buf(),
-                args: vec!["run".into(), "--task".into(), "plan".into()],
+                args: vec![
+                    "run".into(),
+                    "--task".into(),
+                    "plan".into(),
+                    // By hand there is always work, even between the
+                    // scheduled hours (19:07 found «nothing to do»).
+                    "--mode".into(),
+                    desk_core::schedule::plan_mode_by_hand(
+                        chrono::Utc::now()
+                            .with_timezone(&chrono_tz::Europe::Kyiv)
+                            .time(),
+                    )
+                    .as_str()
+                    .into(),
+                ],
             };
             Ok(Plan::Spawn {
                 shown: spec.display(),

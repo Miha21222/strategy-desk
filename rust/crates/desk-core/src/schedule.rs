@@ -173,9 +173,33 @@ pub fn plan_mode(local: NaiveTime) -> Option<PlanMode> {
     }
 }
 
+/// «Построить план сейчас»: the button always runs something. Off the
+/// scheduled hours it takes the nearest work: Europe before noon, the US
+/// window until 20:00, the evening review after.
+pub fn plan_mode_by_hand(local: NaiveTime) -> PlanMode {
+    plan_mode(local).unwrap_or(
+        if local < NaiveTime::from_hms_opt(12, 0, 0).unwrap_or_default() {
+            PlanMode::Eu
+        } else if local < NaiveTime::from_hms_opt(20, 0, 0).unwrap_or_default() {
+            PlanMode::Us
+        } else {
+            PlanMode::Review
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_button_always_has_work() {
+        let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        assert_eq!(plan_mode_by_hand(t(13, 0)), PlanMode::Us);
+        assert_eq!(plan_mode_by_hand(t(19, 7)), PlanMode::Us);
+        assert_eq!(plan_mode_by_hand(t(9, 0)), PlanMode::Eu);
+        assert_eq!(plan_mode_by_hand(t(21, 0)), PlanMode::Review);
+    }
     use crate::settings::ScheduleSettings;
     use std::collections::BTreeSet;
 
