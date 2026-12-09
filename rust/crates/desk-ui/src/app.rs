@@ -43,8 +43,10 @@ pub const MAX_TEXTURE_SIDE: usize = 4096;
 /// Reading column of «Настройки» and the wizard.
 const SETTINGS_MAX_WIDTH: f32 = 860.0;
 
-/// Content column of the main area; wider screens get side margins.
-const MAIN_MAX_WIDTH: f32 = 1100.0;
+/// Content column of the main area; wider screens get equal side margins
+/// (the column is centred). 1100 left a blank half on a maximized 27"
+/// screen (owner, 09.12.2026); the two-column cards share the extra width.
+const MAIN_MAX_WIDTH: f32 = 1680.0;
 
 /// Time to the next wall-clock minute (+ a margin so the frame lands after it).
 pub fn until_next_minute(now: chrono::DateTime<chrono::Utc>) -> Duration {
@@ -675,21 +677,28 @@ impl DeskApp {
                     }
                 }
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width().min(MAIN_MAX_WIDTH) - space::S6);
-                    ui.spacing_mut().item_spacing.y = space::S6;
-                    events = screen::show(
-                        ui,
-                        &mut self.screen,
-                        &self.snap,
-                        self.clock.now(),
-                        &mut self.tex,
-                        screen::ChatCtx {
-                            view: &self.chats,
-                            md: &mut self.chat.md,
-                        },
-                        &mut out,
-                    );
-                    ui.add_space(40.0);
+                    let full = ui.available_width();
+                    let w = full.min(MAIN_MAX_WIDTH) - space::S6;
+                    let mut col = ui.available_rect_before_wrap();
+                    col.min.x += ((full - space::S6 - w) / 2.0).max(0.0);
+                    col.max.x = col.min.x + w;
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(col), |ui| {
+                        ui.set_max_width(w);
+                        ui.spacing_mut().item_spacing.y = space::S6;
+                        events = screen::show(
+                            ui,
+                            &mut self.screen,
+                            &self.snap,
+                            self.clock.now(),
+                            &mut self.tex,
+                            screen::ChatCtx {
+                                view: &self.chats,
+                                md: &mut self.chat.md,
+                            },
+                            &mut out,
+                        );
+                        ui.add_space(40.0);
+                    });
                 });
             });
         self.send(out);
