@@ -433,7 +433,9 @@ mod tests {
         ] {
             assert!(!p.contains(k), "{k} left");
         }
-        assert!(p.contains("ott_2026-12-09_ES.json"));
+        assert!(p.contains("ott_2026-12-09_<КЛЮЧ>.json"));
+        assert!(p.contains("**Доводка**"));
+        assert!(p.contains("indices-kb/journal/ott-lessons.md"));
         assert!(p.contains("Режим: eu"));
         assert!(p.contains("Доска гипотез отключена"));
     }

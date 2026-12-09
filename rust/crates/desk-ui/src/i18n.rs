@@ -123,7 +123,7 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.ott.runDone", "Запуск закончен"),
     (
         "desk.ott.schedule",
-        "План дня (скилл daily-trading-plan) · 08:30, 15:30, 20:30, будит компьютер",
+        "План дня (скилл daily-trading-plan) · 08:30 и 09:40, 15:30 и 16:10, 20:30, будит компьютер",
     ),
     ("desk.soon", "Появится в следующих версиях"),
     ("desk.tab.help", "Справка"),
