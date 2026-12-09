@@ -509,7 +509,7 @@ fn tiles(
     active: WindowId,
 ) {
     let peek = st.peek;
-    kit::columns(ui, 3, |k, ui| {
+    kit::columns_or_stack(ui, 3, 200.0, |k, ui| {
         if let Some(&id) = WindowId::ALL.get(k) {
             let state = window_state_at(id, day, date, now);
             let hidden = day.is_some_and(|d| visibility(id, d, clock_now, peek).withheld);

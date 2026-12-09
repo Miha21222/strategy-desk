@@ -43,8 +43,36 @@ pub const MAX_TEXTURE_SIDE: usize = 4096;
 /// Reading column of «Настройки» and the wizard.
 const SETTINGS_MAX_WIDTH: f32 = 860.0;
 
-/// Content column of the main area; wider screens get side margins.
-const MAIN_MAX_WIDTH: f32 = 1100.0;
+/// Content column of the main area; wider screens get equal side margins
+/// (the column is centred). 1100 left a blank half on a maximized 27"
+/// screen (owner, 09.12.2026); the two-column cards share the extra width.
+const MAIN_MAX_WIDTH: f32 = 1680.0;
+
+/// The sidebar gives room to the content on narrow windows (a 1366 px
+/// laptop at 125–150 % leaves 910–1090 points).
+fn sidebar_width(window: f32) -> f32 {
+    if window < 1100.0 {
+        230.0
+    } else {
+        SIDEBAR_WIDTH
+    }
+}
+
+/// A column of at most `max` points, centred in the space left of the
+/// scroll area (owner, 09.12.2026: no blank half on wide screens).
+fn centred<R>(ui: &mut Ui, max: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // A gutter before the scroll bar, as the old fixed column had.
+    let full = ui.available_width() - space::S6;
+    let w = full.min(max);
+    let mut col = ui.available_rect_before_wrap();
+    col.min.x += ((full - w) / 2.0).max(0.0);
+    col.max.x = col.min.x + w;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(col), |ui| {
+        ui.set_max_width(w);
+        add(ui)
+    })
+    .inner
+}
 
 /// Time to the next wall-clock minute (+ a margin so the frame lands after it).
 pub fn until_next_minute(now: chrono::DateTime<chrono::Utc>) -> Duration {
@@ -551,7 +579,7 @@ impl DeskApp {
         }
         egui::Panel::left("sidebar")
             .resizable(false)
-            .exact_size(SIDEBAR_WIDTH)
+            .exact_size(sidebar_width(ui.ctx().content_rect().width()))
             .frame(
                 Frame::new()
                     .fill(p.bg_sidebar)
@@ -600,96 +628,99 @@ impl DeskApp {
                     }
                     Page::Help => {
                         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                            ui.set_max_width(ui.available_width().min(SETTINGS_MAX_WIDTH));
-                            ui.spacing_mut().item_spacing.y = space::S6;
-                            let ev = crate::help::page(ui, &p, &mut self.help);
-                            match ev {
-                                Some(crate::help::HelpEvent::OpenWizard) => {
-                                    self.cui.wizard.step = 0;
-                                    self.chat.page = Page::Wizard;
+                            centred(ui, SETTINGS_MAX_WIDTH, |ui| {
+                                ui.spacing_mut().item_spacing.y = space::S6;
+                                let ev = crate::help::page(ui, &p, &mut self.help);
+                                match ev {
+                                    Some(crate::help::HelpEvent::OpenWizard) => {
+                                        self.cui.wizard.step = 0;
+                                        self.chat.page = Page::Wizard;
+                                    }
+                                    Some(crate::help::HelpEvent::Report) => {
+                                        self.report_ui.open("help", None)
+                                    }
+                                    None => {}
                                 }
-                                Some(crate::help::HelpEvent::Report) => {
-                                    self.report_ui.open("help", None)
-                                }
-                                None => {}
-                            }
-                            ui.add_space(40.0);
+                                ui.add_space(40.0);
+                            })
                         });
                         return;
                     }
                     Page::Settings | Page::Wizard => {
                         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                            ui.set_max_width(ui.available_width().min(SETTINGS_MAX_WIDTH));
-                            ui.spacing_mut().item_spacing.y = space::S6;
-                            if page == Page::Settings {
-                                let ev = connect::settings::page(
-                                    ui,
-                                    &p,
-                                    &mut self.cui,
-                                    &self.conn,
-                                    &mut conn_actions,
-                                );
-                                if ev == Some(SettingsEvent::OpenWizard) {
-                                    self.cui.wizard.step = 0;
-                                    self.chat.page = Page::Wizard;
-                                }
-                                if self.cui.tab == SettingsTab::Settings {
-                                    crate::update::view::card(
+                            centred(ui, SETTINGS_MAX_WIDTH, |ui| {
+                                ui.spacing_mut().item_spacing.y = space::S6;
+                                if page == Page::Settings {
+                                    let ev = connect::settings::page(
                                         ui,
                                         &p,
-                                        &self.update,
-                                        self.prefs,
-                                        &mut self.notes,
-                                        &mut update_cmds,
+                                        &mut self.cui,
+                                        &self.conn,
+                                        &mut conn_actions,
                                     );
-                                    crate::update::view::tray_card(
+                                    if ev == Some(SettingsEvent::OpenWizard) {
+                                        self.cui.wizard.step = 0;
+                                        self.chat.page = Page::Wizard;
+                                    }
+                                    if self.cui.tab == SettingsTab::Settings {
+                                        crate::update::view::card(
+                                            ui,
+                                            &p,
+                                            &self.update,
+                                            self.prefs,
+                                            &mut self.notes,
+                                            &mut update_cmds,
+                                        );
+                                        crate::update::view::tray_card(
+                                            ui,
+                                            &p,
+                                            self.prefs,
+                                            &mut update_cmds,
+                                        );
+                                        let v = crate::journal::card::JournalView {
+                                            dir: self.journal_dir.clone(),
+                                            detailed: self.conn.settings.journal_detailed,
+                                        };
+                                        journal_ev = crate::journal::card::card(ui, &p, &v);
+                                        if report_card(ui, &p) {
+                                            self.report_ui.open("settings", None);
+                                        }
+                                    }
+                                } else {
+                                    let ev = connect::wizard::page(
                                         ui,
                                         &p,
-                                        self.prefs,
-                                        &mut update_cmds,
+                                        &mut self.cui,
+                                        &self.conn,
+                                        &mut conn_actions,
                                     );
-                                    let v = crate::journal::card::JournalView {
-                                        dir: self.journal_dir.clone(),
-                                        detailed: self.conn.settings.journal_detailed,
-                                    };
-                                    journal_ev = crate::journal::card::card(ui, &p, &v);
-                                    if report_card(ui, &p) {
-                                        self.report_ui.open("settings", None);
+                                    if ev == Some(WizardEvent::Close) {
+                                        self.chat.page = Page::Day;
                                     }
                                 }
-                            } else {
-                                let ev = connect::wizard::page(
-                                    ui,
-                                    &p,
-                                    &mut self.cui,
-                                    &self.conn,
-                                    &mut conn_actions,
-                                );
-                                if ev == Some(WizardEvent::Close) {
-                                    self.chat.page = Page::Day;
-                                }
-                            }
-                            ui.add_space(40.0);
+                                ui.add_space(40.0);
+                            })
                         });
                         return;
                     }
                 }
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width().min(MAIN_MAX_WIDTH) - space::S6);
-                    ui.spacing_mut().item_spacing.y = space::S6;
-                    events = screen::show(
-                        ui,
-                        &mut self.screen,
-                        &self.snap,
-                        self.clock.now(),
-                        &mut self.tex,
-                        screen::ChatCtx {
-                            view: &self.chats,
-                            md: &mut self.chat.md,
-                        },
-                        &mut out,
-                    );
-                    ui.add_space(40.0);
+                    centred(ui, MAIN_MAX_WIDTH, |ui| {
+                        ui.spacing_mut().item_spacing.y = space::S6;
+                        events = screen::show(
+                            ui,
+                            &mut self.screen,
+                            &self.snap,
+                            self.clock.now(),
+                            &mut self.tex,
+                            screen::ChatCtx {
+                                view: &self.chats,
+                                md: &mut self.chat.md,
+                            },
+                            &mut out,
+                        );
+                        ui.add_space(40.0);
+                    });
                 });
             });
         self.send(out);

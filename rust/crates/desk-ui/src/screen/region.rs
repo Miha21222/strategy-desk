@@ -588,7 +588,7 @@ fn factor_name(f: &ScaleFactor) -> &str {
 fn why(ui: &mut Ui, cx: &RegionCtx<'_>, sp: &FactorSplit<'_>, open: &mut Option<String>) {
     let p = cx.p;
     kit::card(ui, p, Some(t("macro.whyTitle")), CardKind::Plain, |ui| {
-        kit::columns(ui, 2, |i, ui| {
+        kit::columns_or_stack(ui, 2, 300.0, |i, ui| {
             if i == 0 {
                 why_column(ui, cx, true, &sp.long, open);
             } else {
@@ -1048,7 +1048,7 @@ fn levels(ui: &mut Ui, p: &Palette, title: &str, list: &[PlanLevel]) {
 
 fn plan_card(ui: &mut Ui, p: &Palette, pl: &desk_core::vault::ScalePlan) {
     kit::card(ui, p, Some(t("macro.planTitle")), CardKind::Plain, |ui| {
-        kit::columns(ui, 2, |i, ui| {
+        kit::columns_or_stack(ui, 2, 300.0, |i, ui| {
             if i == 0 {
                 levels(ui, p, t("macro.manip"), &pl.manipulation_levels);
             } else {
@@ -1467,7 +1467,7 @@ fn context_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) {
         })
         .unwrap_or_default();
     kit::card(ui, p, Some(t("macro.context")), CardKind::Plain, |ui| {
-        kit::columns(ui, 2, |col, ui| {
+        kit::columns_or_stack(ui, 2, 300.0, |col, ui| {
             if let (0, Some(sh)) = (col, shape) {
                 kit::sub(ui, p, t("macro.dayShape"));
                 if let Some(s) = &sh.summary {
