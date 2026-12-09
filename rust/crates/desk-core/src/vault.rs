@@ -681,6 +681,53 @@ pub struct MacroVerdict {
     pub plan: Vec<String>,
     #[serde(deserialize_with = "lenient::vec")]
     pub scale_judgment: Vec<ScaleJudgment>,
+    /// The trader's decision card (owner's decision of 09.12.2026): the four
+    /// answers a plan owes before any background. Absent in older reviews.
+    #[serde(deserialize_with = "lenient::de")]
+    pub card: Option<DecisionCard>,
+}
+
+/// `DecisionCard`: `card` of the verdict. Each line is one or two plain
+/// sentences; an empty one is not drawn.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct DecisionCard {
+    /// Trend, chop or waiting for a catalyst, and what it means for the setups.
+    #[serde(deserialize_with = "lenient::string")]
+    pub market_state: Option<String>,
+    /// The side and the path A -> B, or «стороны нет».
+    #[serde(rename = "where", deserialize_with = "lenient::string")]
+    pub where_to: Option<String>,
+    /// The setup and the event on the chart that lets the owner in.
+    #[serde(deserialize_with = "lenient::string")]
+    pub how: Option<String>,
+    /// What to do when price takes another path and the idea lives.
+    #[serde(deserialize_with = "lenient::string")]
+    pub plan_b: Option<String>,
+    /// The level or event after which the idea is dropped.
+    #[serde(deserialize_with = "lenient::string")]
+    pub cancel: Option<String>,
+}
+
+impl DecisionCard {
+    /// The lines that speak, in screen order, as (i18n key, text).
+    pub fn lines(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("macro.card.state", &self.market_state),
+            ("macro.card.where", &self.where_to),
+            ("macro.card.how", &self.how),
+            ("macro.card.planB", &self.plan_b),
+            ("macro.card.cancel", &self.cancel),
+        ]
+        .into_iter()
+        .filter_map(|(k, v)| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| (k, s))
+        })
+        .collect()
+    }
 }
 
 /// `CalendarEvent`.
@@ -1368,6 +1415,25 @@ mod tests {
         assert_eq!(r.get(), &MacroVerdict::default());
         assert_eq!(serde_json::to_value(&r).unwrap(), json!(5));
         assert!(!Raw::<MacroVerdict>::new(json!(false)).is_truthy());
+    }
+
+    #[test]
+    fn decision_card_reads_and_skips_empty_lines() {
+        let v = json!({"card": {"market_state": "Ждём ФРС.", "where": "Стороны нет.", "how": "  ", "plan_b": 5, "cancel": "Ниже 25797."}});
+        let r: Raw<MacroVerdict> = Raw::new(v);
+        let c = r.card.as_ref().unwrap();
+        assert_eq!(
+            c.lines(),
+            vec![
+                ("macro.card.state", "Ждём ФРС."),
+                ("macro.card.where", "Стороны нет."),
+                ("macro.card.planB", "5"),
+                ("macro.card.cancel", "Ниже 25797."),
+            ]
+        );
+        // An older review: no card, nothing breaks.
+        let r: Raw<MacroVerdict> = Raw::new(json!({"verdict": "SHORT", "card": "x"}));
+        assert_eq!(r.card, None);
     }
 
     #[test]

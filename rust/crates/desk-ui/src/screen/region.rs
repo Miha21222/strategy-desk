@@ -213,6 +213,11 @@ pub fn show(
     // Note 23 §2: the memory first — what to keep in mind today, and what changed.
     super::memory::remember(ui, p, snap_r.remember.as_ref());
     super::memory::drift(ui, p, snap_r.drift.as_ref());
+    // The trader's decision first (owner's decision of 09.12.2026): where,
+    // how, plan B and the cancel line, before the gauge and the background.
+    if let Some(c) = snap_r.verdict.as_deref().and_then(|v| v.card.as_ref()) {
+        decision_card(ui, p, c);
+    }
 
     let split = scale.map(|s| split_factors(&s.factors));
     kit::grid2(
@@ -489,6 +494,24 @@ fn hero(ui: &mut Ui, p: &Palette, s: &ScaleFile, res: &ScaleResult, zones: &Zone
     });
 }
 
+/// «Решение на окно»: the verdict's `card`, one labelled line each. Silent
+/// when the review wrote no card (reviews before 09.12.2026).
+fn decision_card(ui: &mut Ui, p: &Palette, c: &desk_core::vault::DecisionCard) {
+    let lines = c.lines();
+    if lines.is_empty() {
+        return;
+    }
+    kit::card(ui, p, Some(t("macro.card.title")), CardKind::Plain, |ui| {
+        ui.spacing_mut().item_spacing.y = space::S2;
+        for (key, body) in lines {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(bold(t(key), text::MD, p.fg));
+                ui.add(egui::Label::new(txt(body, text::MD, p.fg)).wrap());
+            });
+        }
+    });
+}
+
 /// The macro review's own «what to do» (the agent's plan lines and the
 /// cancel line); under «Подробнее» since 0.5.
 fn todo(ui: &mut Ui, p: &Palette, scale: Option<&ScaleFile>, verdict: Option<&MacroVerdict>) {
@@ -588,7 +611,7 @@ fn factor_name(f: &ScaleFactor) -> &str {
 fn why(ui: &mut Ui, cx: &RegionCtx<'_>, sp: &FactorSplit<'_>, open: &mut Option<String>) {
     let p = cx.p;
     kit::card(ui, p, Some(t("macro.whyTitle")), CardKind::Plain, |ui| {
-        kit::columns(ui, 2, |i, ui| {
+        kit::columns_or_stack(ui, 2, 300.0, |i, ui| {
             if i == 0 {
                 why_column(ui, cx, true, &sp.long, open);
             } else {
@@ -1048,7 +1071,7 @@ fn levels(ui: &mut Ui, p: &Palette, title: &str, list: &[PlanLevel]) {
 
 fn plan_card(ui: &mut Ui, p: &Palette, pl: &desk_core::vault::ScalePlan) {
     kit::card(ui, p, Some(t("macro.planTitle")), CardKind::Plain, |ui| {
-        kit::columns(ui, 2, |i, ui| {
+        kit::columns_or_stack(ui, 2, 300.0, |i, ui| {
             if i == 0 {
                 levels(ui, p, t("macro.manip"), &pl.manipulation_levels);
             } else {
@@ -1467,7 +1490,7 @@ fn context_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) {
         })
         .unwrap_or_default();
     kit::card(ui, p, Some(t("macro.context")), CardKind::Plain, |ui| {
-        kit::columns(ui, 2, |col, ui| {
+        kit::columns_or_stack(ui, 2, 300.0, |col, ui| {
             if let (0, Some(sh)) = (col, shape) {
                 kit::sub(ui, p, t("macro.dayShape"));
                 if let Some(s) = &sh.summary {

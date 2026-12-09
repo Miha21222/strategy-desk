@@ -509,7 +509,7 @@ fn tiles(
     active: WindowId,
 ) {
     let peek = st.peek;
-    kit::columns(ui, 3, |k, ui| {
+    kit::columns_or_stack(ui, 3, 200.0, |k, ui| {
         if let Some(&id) = WindowId::ALL.get(k) {
             let state = window_state_at(id, day, date, now);
             let hidden = day.is_some_and(|d| visibility(id, d, clock_now, peek).withheld);
@@ -842,15 +842,15 @@ mod tests {
         );
         assert_eq!(
             window_text("macro.agentIdle.us", WindowId::Us, date),
-            "Обзор США — сам в 15:00 · можно запустить сейчас"
+            "Обзор США придёт сам в 15:00. Можно запустить сейчас."
         );
         assert_eq!(
             window_text("macro.agentIdle.us", WindowId::Us, d("2026-09-14")),
-            "Обзор США — сам в 16:00 · можно запустить сейчас"
+            "Обзор США придёт сам в 16:00. Можно запустить сейчас."
         );
         assert_eq!(
             window_text("macro.agentIdle.review", WindowId::Review, date),
-            "Итог дня — сам в 20:00 · можно запустить сейчас"
+            "Итог дня придёт сам в 20:00. Можно запустить сейчас."
         );
     }
 }

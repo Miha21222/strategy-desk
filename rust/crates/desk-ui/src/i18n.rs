@@ -8,9 +8,9 @@
 //! source and is edited by hand. Keys new to the Rust desk live here under
 //! `desk.*` and `error.*` (desk-app's error keys).
 //!
-//! [`THESIS`] overrides some `ru.ts` strings with the owner's thesis style
-//! (25.11: «тезисность, как в скилле, но без жертв для смысла»): one idea per
-//! piece, pieces joined with « · », every fact kept.
+//! [`THESIS`] overrides some `ru.ts` strings. Since 09.12.2026 they follow the
+//! owner's plain style (short complete sentences, no « · » chains or dashes as
+//! connectors, every fact kept); the name stays from the 25.11 thesis style.
 
 use std::fmt::Display;
 
@@ -21,56 +21,56 @@ use crate::i18n_ru::RU_TS;
 pub(crate) static THESIS: &[(&str, &str)] = &[
     ("macro.yourReadAsk.eu", "Окно Европы, {open}–{until}: куда пойдёт?"),
     ("macro.yourReadAsk.us", "Окно США, {open}–{until}: куда пойдёт?"),
-    ("macro.yourReadWhy", "Ответь — откроется обзор · вечером сверим: ты или шкала"),
-    ("macro.whyHint", "Нажми на довод — что он значит и почему он сегодня такой"),
+    ("macro.yourReadWhy", "Ответь, и откроется обзор. Вечером сверим, кто был прав: ты или шкала."),
+    ("macro.whyHint", "Нажми на довод, чтобы увидеть, что он значит и почему он сегодня такой."),
     ("macro.noData", "Обзора не было"),
-    ("macro.noReview", "Итог дня — в 20:00"),
-    ("macro.noReviewRegion", "Обзора не было — нечего оценивать"),
+    ("macro.noReview", "Итог дня будет в 20:00"),
+    ("macro.noReviewRegion", "Обзора не было, оценивать нечего"),
     ("macro.noOpinion", "Мнение агента пишется…"),
     ("macro.noReflection", "Разбор агента пишется…"),
-    ("macro.groupsNote", "← в шорт · в лонг →"),
-    ("macro.factorNote", "«Дал» = вес × сила сегодня · за лонг − за шорт = стрелка"),
+    ("macro.groupsNote", "← в шорт, в лонг →"),
+    ("macro.factorNote", "«Дал» = вес × сила сегодня. Стрелка равна сумме за лонг минус сумма за шорт."),
     (
         "macro.statsNote",
-        "Ниже 50 % — кандидат на меньший вес, от 60 % — на больший · меняем раз в месяц, только с твоего «да»",
+        "Фактор, который угадывает реже 50 %, кандидат на меньший вес, от 60 % на больший. Веса меняем раз в месяц и только с твоего «да».",
     ),
     (
         "macro.yourDayWhy",
-        "От тебя вечером — только это · остальное агент свяжет с правилами и запомнит",
+        "Вечером от тебя нужно только это. Остальное агент свяжет с правилами и запомнит.",
     ),
-    ("macro.yourDayQ2", "Что помогло или помешало — одной строкой"),
-    ("macro.agentIdle.eu", "Обзор Европы — сам в {at} · можно запустить сейчас"),
-    ("macro.agentIdle.us", "Обзор США — сам в {at} · можно запустить сейчас"),
-    ("macro.agentIdle.review", "Итог дня — сам в {at} · можно запустить сейчас"),
-    ("macro.agentPartial.eu", "Обзор Европы собирается · мнение агента пишется"),
-    ("macro.agentPartial.us", "Обзор США собирается · мнение агента пишется"),
-    ("macro.agentPartial.review", "Итог дня собирается · разбор агента пишется"),
-    ("macro.rerunCost", "Заново — несколько минут и токены агента"),
+    ("macro.yourDayQ2", "Что помогло или помешало? Одной строкой."),
+    ("macro.agentIdle.eu", "Обзор Европы придёт сам в {at}. Можно запустить сейчас."),
+    ("macro.agentIdle.us", "Обзор США придёт сам в {at}. Можно запустить сейчас."),
+    ("macro.agentIdle.review", "Итог дня придёт сам в {at}. Можно запустить сейчас."),
+    ("macro.agentPartial.eu", "Обзор Европы собирается, мнение агента ещё пишется."),
+    ("macro.agentPartial.us", "Обзор США собирается, мнение агента ещё пишется."),
+    ("macro.agentPartial.review", "Итог дня собирается, разбор агента ещё пишется."),
+    ("macro.rerunCost", "Сборка заново займёт несколько минут и потратит токены агента."),
     (
         "macro.demoBanner",
-        "Демо: придуманные дни 14–24 сентября · запуск обзоров и доводы выключены",
+        "Демо: придуманные дни 14–24 сентября. Запуск обзоров и доводы здесь выключены.",
     ),
-    ("macro.head.strong-short", "Всё указывает вниз · ищем шорт"),
-    ("macro.head.short", "Скорее вниз · ищем шорт"),
-    ("macro.head.neutral", "Перевеса нет · по правилам день пропускаем"),
-    ("macro.head.long", "Скорее вверх · ищем лонг"),
-    ("macro.head.strong-long", "Всё указывает вверх · ищем лонг"),
+    ("macro.head.strong-short", "Всё указывает вниз. Ищем шорт."),
+    ("macro.head.short", "Скорее вниз. Ищем шорт."),
+    ("macro.head.neutral", "Перевеса нет. По правилам день пропускаем."),
+    ("macro.head.long", "Скорее вверх. Ищем лонг."),
+    ("macro.head.strong-long", "Всё указывает вверх. Ищем лонг."),
     (
         "macro.headRed.strong-short",
-        "Всё указывает вниз · сегодня не торгуем, только наблюдаем",
+        "Всё указывает вниз, но сегодня не торгуем, только наблюдаем.",
     ),
-    ("macro.headRed.short", "Скорее вниз · сегодня не торгуем, только наблюдаем"),
-    ("macro.headRed.neutral", "Перевеса нет · сегодня не торгуем"),
-    ("macro.headRed.long", "Скорее вверх · сегодня не торгуем, только наблюдаем"),
+    ("macro.headRed.short", "Скорее вниз, но сегодня не торгуем, только наблюдаем."),
+    ("macro.headRed.neutral", "Перевеса нет. Сегодня не торгуем."),
+    ("macro.headRed.long", "Скорее вверх, но сегодня не торгуем, только наблюдаем."),
     (
         "macro.headRed.strong-long",
-        "Всё указывает вверх · сегодня не торгуем, только наблюдаем",
+        "Всё указывает вверх, но сегодня не торгуем, только наблюдаем.",
     ),
     ("macro.more", "Подробнее: уровни, все факторы, группы, фон дня"),
     ("macro.moreReview", "Подробнее: попадания факторов, статистика, все уроки"),
-    ("macro.noVault", "Укажи папку Trading Strategy Assistant · обзоры берутся оттуда"),
-    ("macro.factorNoAbout", "Описания пока нет · см. заметку 22"),
-    ("macro.factorWeight", "Вес {w} % · сработал на {s} % → дал {p} %"),
+    ("macro.noVault", "Укажи папку Trading Strategy Assistant: обзоры берутся оттуда."),
+    ("macro.factorNoAbout", "Описания пока нет, оно есть в заметке 22."),
+    ("macro.factorWeight", "Вес {w} %, сработал на {s} %, дал {p} %"),
 ];
 
 /// Strings the TS desk does not have. Few, so a linear scan is fine.
@@ -117,13 +117,19 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.ott.lesson", "Урок: {l}"),
     ("desk.ott.runAt", "План построен {at}"),
     ("desk.ott.agentPlan", "План обзора"),
+    ("macro.card.title", "Решение на окно"),
+    ("macro.card.state", "Рынок:"),
+    ("macro.card.where", "Куда:"),
+    ("macro.card.how", "Как вхожу:"),
+    ("macro.card.planB", "План B:"),
+    ("macro.card.cancel", "Отмена:"),
     ("desk.ott.runNow", "Построить план сейчас"),
     ("desk.ott.running", "Скилл работает, это займёт до часа. План появится здесь сам"),
     ("desk.ott.runFailed", "Запуск не получился. Подробности в журнале run-<дата>-plan.log"),
     ("desk.ott.runDone", "Запуск закончен"),
     (
         "desk.ott.schedule",
-        "План дня (скилл daily-trading-plan) · 08:30, 15:30, 20:30, будит компьютер",
+        "План дня (скилл daily-trading-plan) · 08:30 и 09:40, 15:30 и 16:10, 20:30, будит компьютер",
     ),
     ("desk.soon", "Появится в следующих версиях"),
     ("desk.tab.help", "Справка"),
