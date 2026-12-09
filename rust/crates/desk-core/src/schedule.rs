@@ -147,11 +147,14 @@ impl PlanMode {
     }
 }
 
-/// The Task Scheduler minutes of «План дня» (Kyiv): 08:30 Europe, 15:30 USA
-/// (after the 15:30 US data, before the 16:30 open), 20:30 reviews. The
+/// The Task Scheduler minutes of «План дня» (Kyiv). Each region runs twice
+/// around the desk's macro review (owner, 09.12.2026): 08:30 technique, 09:30
+/// review, 09:40 finishing with BIAS and alerts; 15:30 technique (after the
+/// 15:30 US data), 16:00 review, 16:10 finishing; 20:30 reviews after the
+/// desk's 20:00 day review. The prompt picks the step from the files. The
 /// laptop's Claude task also had a 14:30 draft of the US plan; the owner
 /// dropped it on 08.12.2026 («не нужен»).
-pub const PLAN_TIMES: [(u32, u32); 3] = [(8, 30), (15, 30), (20, 30)];
+pub const PLAN_TIMES: [(u32, u32); 5] = [(8, 30), (9, 40), (15, 30), (16, 10), (20, 30)];
 
 /// «Strategy Desk Plan 0830».
 pub fn plan_task_name(h: u32, m: u32) -> String {
