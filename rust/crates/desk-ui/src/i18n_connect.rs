@@ -118,6 +118,7 @@ pub(crate) static CONNECT: &[(&str, &str)] = &[
     ("conn.taskName.provision-runtime", "Среда Python"),
     ("conn.taskName.vault-create", "Папка проекта из шаблона"),
     ("conn.taskName.session-check", "Проверка сессии"),
+    ("conn.taskName.plan-now", "План дня"),
     ("conn.taskName.scheduler-register", "Включение расписания"),
     ("conn.taskName.scheduler-unregister", "Снятие расписания"),
     ("status.unknown", "ещё не проверяли"),

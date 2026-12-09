@@ -106,10 +106,12 @@ pub enum TaskId {
     /// The Task Scheduler jobs for [`crate::schedule::triggers`] (the old app's three are removed).
     SchedulerRegister,
     SchedulerUnregister,
+    /// «Построить план сейчас»: `strategy-desk run --task plan` by hand (0.5).
+    PlanNow,
 }
 
 impl TaskId {
-    pub const ALL: [TaskId; 7] = [
+    pub const ALL: [TaskId; 8] = [
         TaskId::ClaudeInstall,
         TaskId::ClaudeLogin,
         TaskId::ProvisionRuntime,
@@ -117,6 +119,7 @@ impl TaskId {
         TaskId::SessionCheck,
         TaskId::SchedulerRegister,
         TaskId::SchedulerUnregister,
+        TaskId::PlanNow,
     ];
 
     /// The id as the old app spelled it (`provision-runtime`).
@@ -129,6 +132,7 @@ impl TaskId {
             TaskId::SessionCheck => "session-check",
             TaskId::SchedulerRegister => "scheduler-register",
             TaskId::SchedulerUnregister => "scheduler-unregister",
+            TaskId::PlanNow => "plan-now",
         }
     }
 

@@ -1,0 +1,32 @@
+{
+ "_comment": "LAPTOP-IN6OCIUN (08.12.2026): the agent tabs are two layouts, one per region, and the US one shows the delayed CME_MINI_DL symbols of this TradingView account. scripts/tv_tab.py accepts a layout per tab (tabs.<g>.layout_id / layout_name). Playcoach keeps one shared layout INDEX (backup of its file: tv_tabs.json.bak-2026-12-08-playcoach).",
+ "layout_id": "",
+ "layout_name": "",
+ "tabs": {
+  "eu": {
+   "color": "blue",
+   "layout_id": "F232pS12",
+   "layout_name": "🇪🇺Europe Indices",
+   "symbols": [
+    "EUREX:FDAX1!",
+    "EUREX:FESX1!"
+   ]
+  },
+  "us": {
+   "color": "red",
+   "layout_id": "tsbD24AI",
+   "layout_name": "🇺🇸US Indices",
+   "symbols": [
+    "CME_MINI_DL:ES1!",
+    "CME_MINI_DL:NQ1!"
+   ]
+  }
+ },
+ "shot_hide_studies": [
+  "Initial Balance",
+  "+Williams Fractals"
+ ],
+ "plan_font": 15,
+ "_comment_shot": "08.12.2026: laptop shot made to match the playcoach plan shots (Michael's request): Williams Fractals and Imbalance Detector are visible as on playcoach (fractals are switched off in the laptop layout, so they are shown for the shot only), Initial Balance is hidden for the shot, the study titles in the legend are off for the shot (tv_tab.py shot restores all). Fonts 15 / 16 because the laptop paints at devicePixelRatio 1: same share of the picture as font 10 at 2x on playcoach.",
+ "label_font": 16
+}

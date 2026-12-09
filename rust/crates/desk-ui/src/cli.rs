@@ -8,6 +8,8 @@
 //! strategy-desk --bench-first-frame     open, print {"first_frame_ms":…} after the first frame, exit 0
 //! strategy-desk --bench-data-ready      open, wait for the day, print {"first_frame_ms","data_ready_ms",…}, exit 0
 //! strategy-desk --bench-switch N        N day switches, print {"switch_ms":[…]}, exit 0
+//! strategy-desk run --task plan [--mode eu|us|review] [--date YYYY-MM-DD]
+//!                                       the daily-trading-plan skill (desk_app::plan_run)
 //! strategy-desk run --window eu|us|review [--date YYYY-MM-DD]
 //!                                       headless scheduled review (desk_app::run)
 //! ```
@@ -39,6 +41,11 @@ pub enum Cli {
         window: WindowId,
         date: Option<NaiveDate>,
     },
+    /// `run --task plan [--mode eu|us|review] [--date D]`: «План дня».
+    Plan {
+        mode: Option<desk_core::schedule::PlanMode>,
+        date: Option<NaiveDate>,
+    },
     Help,
 }
 
@@ -54,6 +61,8 @@ usage: strategy-desk [--vault DIR] [--demo] [--now TIME] [--bench-first-frame | 
   --bench-data-ready   wait until the day is drawn, print {\"first_frame_ms\", \"data_ready_ms\",
                        \"private_mb\", \"ws_mb\"} and exit
   --bench-switch N     switch the day N times, print {\"switch_ms\": […]} and exit
+  run --task plan      run the daily-trading-plan skill («План дня»); --mode eu|us|review
+                       and --date D by hand; log in <data>/logs/run-D-plan.log
   run --window W       run the scheduled review without a window (W = eu | us | review);
                        --date D runs it by hand for that day; log in <data>/logs/run-D-W.log
 
@@ -86,6 +95,11 @@ where
             Some((k, v)) if k.starts_with("--") => vec![k.to_owned(), v.to_owned()],
             _ => vec![a],
         });
+        let rest: Vec<String> = rest.collect();
+        if rest.iter().any(|a| a == "--task") {
+            return desk_app::plan_run::parse_args(rest)
+                .map(|(mode, date)| Cli::Plan { mode, date });
+        }
         return desk_app::run::parse_args(rest).map(|(window, date)| Cli::Run { window, date });
     }
 

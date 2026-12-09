@@ -57,7 +57,7 @@ fn remove_all() -> Vec<String> {
 
 /// The registration script (shown to the owner before it runs): one job per
 /// trigger of desk-core's `triggers`, weekdays, started late when the PC slept.
-pub fn register_script(exe: &Path, runs: &[PlannedRun]) -> String {
+pub fn register_script(exe: &Path, runs: &[PlannedRun], plan: bool) -> String {
     let mut lines = vec![
         "$ErrorActionPreference = 'Stop'".to_string(),
         "$ProgressPreference = 'SilentlyContinue'".to_string(),
@@ -84,6 +84,27 @@ pub fn register_script(exe: &Path, runs: &[PlannedRun]) -> String {
                 "Register-ScheduledTask -TaskName {} -Action $a -Trigger $t -Settings $s -Description {} -Force | Out-Null",
                 ps_quote(&job_name(r)),
                 ps_quote(&format!("Strategy Desk: macro review, window {}", w.as_str()))
+            ));
+        }
+    }
+    // «План дня» (0.5): the skill at fixed Kyiv minutes, waking the PC
+    // (the laptop's DTP-Wake did that for the Claude task before).
+    if plan {
+        lines.push("$sp = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)".into());
+        lines.push(format!(
+            "$a = New-ScheduledTaskAction -Execute {} -Argument {}",
+            ps_quote(&exe.to_string_lossy()),
+            ps_quote("run --task plan")
+        ));
+        for (h, m) in desk_core::schedule::PLAN_TIMES {
+            lines.push(format!(
+                "$t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday,Tuesday,Wednesday,Thursday,Friday -At {}",
+                ps_quote(&format!("{h:02}:{m:02}"))
+            ));
+            lines.push(format!(
+                "Register-ScheduledTask -TaskName {} -Action $a -Trigger $t -Settings $sp -Description {} -Force | Out-Null",
+                ps_quote(&desk_core::schedule::plan_task_name(h, m)),
+                ps_quote("Strategy Desk: daily-trading-plan skill (Траектория ОТТ)")
             ));
         }
     }
@@ -210,7 +231,9 @@ mod tests {
         let s = register_script(
             Path::new(r"C:\Users\Тимур O'Neil\AppData\Local\Strategy Desk\strategy-desk.exe"),
             &runs(),
+            false,
         );
+        assert!(!s.contains("Plan"), "no plan jobs unless asked");
         assert!(s.contains(r"-Execute 'C:\Users\Тимур O''Neil\AppData\Local\Strategy Desk\strategy-desk.exe' -Argument 'run --window eu'"), "{s}");
         let jobs: Vec<&str> = s
             .lines()
@@ -250,6 +273,22 @@ mod tests {
             s.contains("SetEnvironmentVariable('TV_SESSIONID', $null, 'User')"),
             "the old cookie is removed"
         );
+    }
+
+    #[test]
+    fn plan_jobs_wake_the_pc() {
+        let s = register_script(Path::new(r"C:\x\strategy-desk.exe"), &runs(), true);
+        for n in ["0830", "1530", "2030"] {
+            assert!(
+                s.contains(&format!("-TaskName 'Strategy Desk Plan {n}'")),
+                "{n}: {s}"
+            );
+        }
+        assert!(s.contains("-Argument 'run --task plan'"));
+        assert!(s.contains("-WakeToRun"));
+        let plan_jobs = s.lines().filter(|l| l.contains("-Settings $sp")).count();
+        assert_eq!(plan_jobs, 3);
+        assert!(!s.contains("1430"), "no 14:30 draft run (owner, 08.12)");
     }
 
     #[test]

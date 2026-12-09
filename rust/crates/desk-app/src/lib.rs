@@ -15,6 +15,7 @@ pub mod open_url;
 pub mod ops;
 pub mod paths;
 pub mod pins;
+pub mod plan_run;
 pub mod report;
 pub mod run;
 pub mod runtime;
