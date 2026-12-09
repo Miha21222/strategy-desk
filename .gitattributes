@@ -2,3 +2,7 @@
 
 # The bug-report relay test fixture: exact bytes, CRLF inside (multipart).
 relay/bug-report/sample.multipart binary
+
+# cmd.exe misreads labels in LF batch files: keep CRLF in the checkout.
+*.cmd text eol=crlf
+*.bat text eol=crlf

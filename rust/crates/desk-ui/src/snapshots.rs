@@ -234,7 +234,7 @@ fn ask_first_shows_only_the_question() {
         "Сегодня помни",
         "Что изменилось",
         "Куда смотрит рынок",
-        "Что делать",
+        "Траектория ОТТ",
         "Почему так",
         "Не согласен?",
         "Подробнее",
@@ -264,7 +264,7 @@ fn peek_opens_the_review_and_marks_the_answer() {
         "Сначала твой взгляд",
         "Окно США, 15:30–17:30: куда пойдёт?",
         "Куда смотрит рынок",
-        "Что делать",
+        "Траектория ОТТ",
         "Почему так",
         "Можно торговать, риск 1 %",
     ] {
@@ -555,7 +555,20 @@ fn past_day_without_review_says_it_did_not_happen() {
 
 #[test]
 fn shots_decode_once() {
-    let mut h = screen(Theme::Light, TODAY, "2026-09-14", Some(WindowId::Eu));
+    let mut h = screen_sized(
+        Theme::Light,
+        TODAY,
+        "2026-09-14",
+        Some(WindowId::Eu),
+        4000.0,
+    );
+    h.run();
+    // Since 0.5 the review's pictures live under «Подробнее» («Траектория
+    // ОТТ» took the place of «Что делать»).
+    h.query_all_by_label_contains("Подробнее")
+        .next()
+        .expect("«Подробнее»")
+        .click();
     h.run();
     let n = h.state_mut().textures_mut().decoded;
     assert!(n >= 1, "the M15 picture was decoded");
@@ -648,6 +661,73 @@ fn atlas_size() {
         println!(
             "{name}: atlas {s:?} = {:.1} MB RGBA",
             (s[0] * s[1] * 4) as f64 / 1048576.0
+        );
+    }
+}
+
+#[test]
+fn ott_card_shows_the_skill_plan() {
+    // «Траектория ОТТ»: the skill's plan for the US window, with the
+    // indicator and yesterday-style outcome lines.
+    let date = "2026-10-26";
+    let raw = serde_json::json!({
+        "date": date, "symbol": "ES1!", "run_at": "2026-10-26T15:04:00+02:00",
+        "bias": "Bearish", "summary": "IB шорт до IB1",
+        "ib": {"side": "short", "reach": "IB1", "window": "16:30–18:30", "in_adr": false,
+               "poi": "POI-3", "why": "IB1 за остатком ADR"},
+        "theses": [
+            {"thesis": "POI-1 (ETH H)", "plan": "7273.25 · 17:00", "why": "снятие ETH H"},
+            {"thesis": "Отмена", "plan": "выше 7293", "why": "FVG-"}
+        ],
+        "indicator": {"set": "Short", "day": "Пн", "by": "skill", "alerts": "pending"},
+        "review": {"verdict": "по плану", "window": {"outcome": "skip_ok", "potential_r": 0.8}}
+    });
+    let plan = desk_core::ott::normalize_plan(&raw, date, "ES").unwrap();
+    let mut snap = demo_snapshot(d(date));
+    let mut day = (**snap.day.as_ref().unwrap()).clone();
+    day.us.ott = desk_core::ott::build(vec![plan], date, Region::Us);
+    snap.day = Some(Arc::new(day));
+
+    let ctx = egui::Context::default();
+    let clock = Clock::Fixed(parse_now(TODAY).unwrap());
+    let mut app = DeskApp::new(&ctx, clock, None, Some(demo_vault()));
+    app.set_snapshot(snap);
+    app.textures_mut().sync = true;
+    let s = app.screen_mut();
+    s.go(d(date));
+    s.win = Some(WindowId::Us);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1280.0, 2600.0))
+        .with_theme(Theme::Light)
+        .with_context_setup(setup)
+        .build_ui_state(|ui, app: &mut DeskApp| app.draw(ui), app);
+    h.run();
+    h.get_by_label("Показать обзор без ответа").click();
+    h.run();
+    for s in [
+        "Траектория ОТТ",
+        "Окно 16:30–18:30: шорт до IB1, цель у POI-3",
+        "цель за остатком ADR",
+        "ПУТЬ ПО ТОЧКАМ",
+        "POI-1 (ETH H)",
+        "выше 7293",
+        "ИНДИКАТОР IB SETUPS",
+        "не созданы, запусти «IB Setups - алерты.cmd»",
+        "ИСХОД ОКНА",
+        "сделки не было, и это верно",
+        "Путь стрелки: по плану",
+    ] {
+        assert!(has(&h, s), "missing in the ОТТ card: {s}");
+    }
+    assert!(
+        !has(&h, "Плана скилла на окно США нет"),
+        "a plan replaces the empty state"
+    );
+    if std::env::var_os("DESK_OTT_PREVIEW").is_some() {
+        h.snapshot_options(
+            "ott_card_preview",
+            &egui_kittest::SnapshotOptions::new()
+                .output_path(concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots")),
         );
     }
 }

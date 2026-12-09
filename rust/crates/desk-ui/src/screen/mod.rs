@@ -9,6 +9,7 @@
 pub mod gating;
 pub mod kit;
 pub mod memory;
+pub mod ott;
 pub mod region;
 pub mod review;
 pub mod shots;
@@ -254,6 +255,9 @@ pub fn show(
             match region::show(ui, &cx, &mut st.region, tex, snap, out) {
                 RegionAction::Peek => st.peek = Some(active),
                 RegionAction::OpenShot(i) => st.lightbox = Some(Lightbox::new(region.as_str(), i)),
+                RegionAction::OpenOttShot(i) => {
+                    st.lightbox = Some(Lightbox::new(format!("ott-{}", region.as_str()), i))
+                }
                 RegionAction::OpenNote(n) => events.push(ScreenEvent::OpenNote(n)),
                 RegionAction::None => {}
             }
@@ -294,6 +298,8 @@ fn lightbox_shots<'a>(day: &'a Day, key: &str) -> Option<&'a desk_core::vault::S
         "us" => day.us.shots.as_ref(),
         "review-eu" => day.review.shots.eu.as_ref(),
         "review-us" => day.review.shots.us.as_ref(),
+        "ott-eu" => day.eu.ott.shots.as_ref(),
+        "ott-us" => day.us.ott.shots.as_ref(),
         _ => None,
     }?;
     (s.ok && !s.shots.is_empty()).then_some(s)

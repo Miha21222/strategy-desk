@@ -130,6 +130,31 @@ fn main() -> ExitCode {
             }
             ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
+        Ok(Cli::Plan { mode, date }) => {
+            let data_dir = desk_app::paths::data_dir_from_env();
+            let mut journal = desk_app::paths::data_dir(data_dir.as_deref()).map(|d| {
+                desk_app::journal::init(
+                    desk_app::journal::SessionKind::Plan,
+                    &d,
+                    desk_app::journal::JournalLevel::Detailed,
+                )
+            });
+            let secrets = desk_app::secrets::store_for_run(data_dir.as_deref());
+            let code = desk_app::plan_run::run_plan(desk_app::plan_run::PlanArgs {
+                mode,
+                date,
+                now: chrono::Utc::now(),
+                data_dir,
+                secrets: secrets.as_ref(),
+                claude: Default::default(),
+                skill_src: None,
+                skill_dst: None,
+            });
+            if let Some(j) = journal.as_mut() {
+                j.end(&format!("exit {code}"));
+            }
+            ExitCode::from(u8::try_from(code).unwrap_or(1))
+        }
         Ok(Cli::Help) => {
             println!("{USAGE}");
             ExitCode::SUCCESS

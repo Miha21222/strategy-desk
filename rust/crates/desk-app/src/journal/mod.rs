@@ -47,6 +47,8 @@ pub enum SessionKind {
     App,
     /// `strategy-desk run --window <w>` (the Task Scheduler, or by hand).
     Run(WindowId),
+    /// `strategy-desk run --task plan` («План дня», 0.5).
+    Plan,
 }
 
 impl SessionKind {
@@ -57,6 +59,7 @@ impl SessionKind {
             SessionKind::Run(WindowId::Eu) => "run-eu",
             SessionKind::Run(WindowId::Us) => "run-us",
             SessionKind::Run(WindowId::Review) => "run-review",
+            SessionKind::Plan => "run-plan",
         }
     }
 }
@@ -145,6 +148,7 @@ fn start_fields(kind: SessionKind, data_dir: &Path, level: JournalLevel) -> Vec<
     let window = match kind {
         SessionKind::App => Value::Null,
         SessionKind::Run(w) => Value::from(w.as_str()),
+        SessionKind::Plan => Value::from("plan"),
     };
     vec![
         (

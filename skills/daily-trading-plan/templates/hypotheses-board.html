@@ -1,0 +1,580 @@
+<title>Доска гипотез</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: one column journal, newest day first; sticky filter bar; two views - plans, and full post-factum analysis */
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --fg: #1b2230;
+    --muted: #6b7484;
+    --line: #dde1e8;
+    --accent: #d9323c;
+    --accent-soft: #fbe9ea;
+    --pill-fdax: #2b63d9;
+    --pill-fesx: #7a4fd6;
+    --pill-es: #1f8a5b;
+    --pill-nq: #b85c0e;
+    --ok: #1f8a5b; --warn: #b8770e; --bad: #c9303a;   /* verdict of the post-factum review */
+    --fact: #2962ff;                                   /* the blue line of what price actually did */
+    --code-bg: #f0f2f5;
+    --font-ui: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121519; --surface: #1a1e24; --fg: #e6e9ee; --muted: #8e97a5; --line: #2b313a;
+      --accent: #f04a53; --accent-soft: #3a1f22; --pill-fdax: #4c7be6; --pill-fesx: #8a66e0; --pill-es: #2f9e6b; --pill-nq: #c9721f; --code-bg: #14171c;
+      --ok: #2f9e6b; --warn: #c58a1c; --bad: #d9454e; --fact: #6f96ff;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121519; --surface: #1a1e24; --fg: #e6e9ee; --muted: #8e97a5; --line: #2b313a;
+    --accent: #f04a53; --accent-soft: #3a1f22; --pill-fdax: #4c7be6; --pill-fesx: #8a66e0; --pill-es: #2f9e6b; --pill-nq: #c9721f; --code-bg: #14171c;
+    --ok: #2f9e6b; --warn: #c58a1c; --bad: #d9454e; --fact: #6f96ff;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--fg); font-family: var(--font-ui); font-size: 15px; line-height: 1.5; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding-block: 20px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  header.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 20px; margin-bottom: 14px; }
+  header.top h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+  header.top .sub { color: var(--muted); font-size: 13px; }
+  .bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 2; background: var(--bg); padding-block: 8px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+  .chip { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 999px; padding: 4px 12px;
+    font: inherit; font-size: 13px; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chip.view { border-color: var(--fact); color: var(--fact); font-weight: 600; }
+  .chip.view[aria-pressed="true"] { background: var(--fact); border-color: var(--fact); color: #fff; }
+  .bar .sep { width: 1px; align-self: stretch; background: var(--line); margin-inline: 4px; }
+  @media (max-width: 560px) { .bar .sep { display: none; } }
+  .status { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .list { display: grid; gap: 22px; }
+  h2.day { margin: 6px 0 -8px; font-size: 14px; font-weight: 600; font-family: var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+  article.entry { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; min-width: 0; }
+  .entry .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .entry .date { font-family: var(--font-mono); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; color: #fff; border-radius: 4px; padding: 1px 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; }
+  .pill.fdax { background: var(--pill-fdax); } .pill.fesx { background: var(--pill-fesx); }
+  .pill.es { background: var(--pill-es); } .pill.nq { background: var(--pill-nq); } .pill.other { background: var(--muted); }
+  .session { color: var(--muted); font-size: 13px; }
+  .bias { margin-left: auto; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .bias.bull { color: var(--ok); } .bias.bear { color: var(--bad); }   /* direction of the plan: long green, short red, the rest grey */
+  .entry .summary { padding: 10px 16px 0; font-weight: 500; }
+  .entry figure { margin: 10px 16px 0; min-width: 0; }
+  .entry figure .shot { display: block; width: 100%; padding: 0; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--code-bg); cursor: zoom-in; }
+  .entry figure .shot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .entry img { display: block; width: 100%; height: auto; max-width: 100%; }
+  .entry figcaption { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .entry figcaption b { color: var(--fg); font-weight: 600; }
+  .pair { display: grid; grid-template-columns: 1fr; gap: 0 4px; }
+  @media (min-width: 900px) { .pair { grid-template-columns: 1fr 1fr; } .pair figure:first-child { margin-right: 6px; } .pair figure:last-child { margin-left: 6px; } }
+  /* Lightbox: full-size screenshot over the page, scrollable in both directions */
+  .lb { position: fixed; inset: 0; z-index: 10; background: rgba(10, 12, 16, 0.92); overflow: auto; -webkit-overflow-scrolling: touch;
+    padding-top: calc(52px + env(safe-area-inset-top, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+  .lb img { display: block; margin: 0 auto; max-width: none; width: auto; height: auto; }
+  .lb.fit img { max-width: 100%; }
+  .lb .tools { position: fixed; top: env(safe-area-inset-top, 0px); left: 0; right: 0; display: flex; gap: 8px; align-items: center;
+    padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px)); background: rgba(10, 12, 16, 0.85); color: #e6e9ee; }
+  .lb .tools .cap { font-size: 13px; color: #b7bec9; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lb .tools button { margin-left: auto; font: inherit; font-size: 13px; color: #e6e9ee; background: #2b313a; border: 1px solid #3c434d; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .lb .tools button + button { margin-left: 0; }
+  .lb .tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .entry .text { margin: 12px 16px 16px; }
+  .entry pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 13px; line-height: 1.55;
+    background: var(--code-bg); border-radius: 4px; padding: 12px 14px; }
+  .entry .prose { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 78ch; }
+  .entry .prose p { margin: 0 0 10px; }
+  .sec { margin: 16px 16px 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .sec + .text { margin-top: 6px; }
+  .review { margin-top: 16px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--code-bg) 55%, var(--surface)); }
+  .review .line, .entry .line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 16px 0; font-size: 13px; color: var(--muted); }
+  .verdict { display: inline-block; color: #fff; border-radius: 4px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+  .verdict.ok { background: var(--ok); } .verdict.warn { background: var(--warn); } .verdict.bad { background: var(--bad); } .verdict.none { background: var(--muted); }
+  ul.lessons { margin: 6px 16px 16px; padding-left: 20px; max-width: 78ch; }
+  ul.lessons li { margin-bottom: 4px; }
+  .linkbtn { font: inherit; font-size: 13px; color: var(--fact); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+  .linkbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tablewrap { margin: 6px 16px 0; overflow-x: auto; }
+  table.poi { border-collapse: collapse; font-size: 14px; min-width: 100%; font-variant-numeric: tabular-nums; }
+  table.poi th, table.poi td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.poi th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  /* Review as a table of theses: plan, fact, plan - fact; reasons only where they differ */
+  table.theses { border-collapse: collapse; font-size: 14px; width: 100%; }
+  table.theses th, table.theses td { text-align: left; padding: 8px 14px 8px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  table.theses th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+  table.theses td.name { font-weight: 600; min-width: 9ch; }
+  table.theses td.num { font-variant-numeric: tabular-nums; }
+  table.theses tr.ok td:not(.name) { color: var(--muted); }
+  table.theses .delta { color: var(--bad); font-weight: 600; }
+  .tally { margin: 6px 16px 0; font-size: 13px; color: var(--muted); }
+  @media (max-width: 760px) {
+    table.theses thead { display: none; }
+    table.theses, table.theses tbody, table.theses tr, table.theses td { display: block; width: 100%; }
+    table.theses tr { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+    table.theses td { border: 0; padding: 2px 0; }
+    table.theses td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 12px; font-weight: 600; }
+    table.theses td.name::before { content: none; }
+    table.theses td.none { display: none; }
+  }
+  details.plan-more { margin: 12px 0 0; border-top: 1px solid var(--line); }
+  details.plan-more > summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 10px 16px; }
+  details.plan-more[open] { padding-bottom: 12px; }
+  table.theses.plan td.num { white-space: nowrap; }
+  @media (max-width: 760px) { table.theses.plan td.num { white-space: normal; } }
+  details.plan-text { margin: 4px 16px 0; }
+  details.plan-text summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 4px 0; }
+  details.plan-text pre { margin-top: 6px; }
+  /* Day chat: Michael, the in-card Claude (instant, no tools) and the working agent (next scheduled run) */
+  .chat { margin: 6px 16px 16px; display: grid; gap: 10px; max-width: 78ch; }
+  .chat .hint { font-size: 13px; color: var(--muted); }
+  .chat .msgs { display: grid; gap: 8px; }
+  .chat .msg { border-radius: 8px; padding: 8px 12px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); background: var(--surface); }
+  .chat .msg .who { display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 2px; }
+  .chat .msg.user { margin-left: 32px; background: color-mix(in srgb, var(--fact) 9%, var(--surface)); border-color: color-mix(in srgb, var(--fact) 30%, var(--line)); }
+  .chat .msg.assistant { margin-right: 32px; }
+  .chat .msg.agent { margin-right: 32px; border-left: 3px solid var(--ok); }
+  .chat .msg.pending-live { color: var(--muted); }
+  .chat textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; font-size: 14px; color: var(--fg); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  .chat textarea:focus-visible { outline: 2px solid var(--fact); outline-offset: 1px; }
+  .chat .row { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+  .chat button.primary { font: inherit; font-size: 13px; font-weight: 600; color: #fff; background: var(--fact); border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+  .chat button.ghost { font: inherit; font-size: 13px; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  .chat button:disabled { opacity: 0.55; cursor: default; }
+  .chat button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .chat .state { font-size: 13px; color: var(--muted); flex-basis: 100%; }
+  .chat .copybox { width: 100%; min-height: 120px; font-family: var(--font-mono); font-size: 12px; }
+  details.lessons-panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 18px; }
+  details.lessons-panel summary { cursor: pointer; padding: 10px 16px; font-weight: 600; }
+  details.lessons-panel summary span { color: var(--muted); font-weight: 400; font-size: 13px; }
+  details.lessons-panel pre { margin: 0 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-ui); font-size: 14px; line-height: 1.5; max-width: 78ch; }
+  .missing { padding: 28px 16px; color: var(--muted); text-align: center; font-size: 13px; }
+  .empty { border: 1px dashed var(--line); border-radius: 8px; padding: 40px 20px; text-align: center; color: var(--muted); }
+  .empty strong { color: var(--fg); display: block; margin-bottom: 6px; font-weight: 600; }
+  .empty code { font-family: var(--font-mono); font-size: 12px; background: var(--code-bg); padding: 1px 5px; border-radius: 3px; }
+  @media (prefers-reduced-motion: no-preference) { article.entry { transition: border-color .15s; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <h1>Доска гипотез</h1>
+    <span class="sub">FDAX1! и FESX1! перед XETRA · ES1! и NQ1! перед NY RTH · планы, макро и постфактум-анализ</span>
+  </header>
+
+  <div class="bar" role="group" aria-label="Фильтр по инструменту и вид">
+    <button class="chip sym" id="f-all" data-sym="" aria-pressed="true">Все</button>
+    <button class="chip sym" id="f-fdax" data-sym="FDAX" aria-pressed="false">FDAX1!</button>
+    <button class="chip sym" id="f-fesx" data-sym="FESX" aria-pressed="false">FESX1!</button>
+    <button class="chip sym" id="f-es" data-sym="ES" aria-pressed="false">ES1!</button>
+    <button class="chip sym" id="f-nq" data-sym="NQ" aria-pressed="false">NQ1!</button>
+    <span class="sep" aria-hidden="true"></span>
+    <button class="chip view" id="v-review" aria-pressed="false">Постфактум-анализ</button>
+    <span class="status" id="status">Загрузка…</span>
+  </div>
+
+  <details class="lessons-panel" id="lessons" hidden>
+    <summary>Уроки из постфактум-разборов <span id="lessons-meta"></span></summary>
+    <pre id="lessons-text"></pre>
+  </details>
+
+  <div class="list" id="list">
+    <div class="empty" id="empty">
+      <strong id="empty-title">Пока ни одной гипотезы</strong>
+      <span id="empty-text"></span>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const list = document.getElementById('list');
+  const empty = document.getElementById('empty');
+  const emptyTitle = document.getElementById('empty-title');
+  const emptyText = document.getElementById('empty-text');
+  const status = document.getElementById('status');
+  const chips = Array.from(document.querySelectorAll('.chip.sym'));
+  const viewChip = document.getElementById('v-review');
+  const known = chips.map(c => c.dataset.sym);
+  let filter = '', view = 'plans';
+  try { filter = localStorage.getItem('hyp-filter') || ''; view = localStorage.getItem('hyp-view') === 'review' ? 'review' : 'plans'; } catch (e) {}
+  if (known.indexOf(filter) < 0) filter = '';
+  let docs = [], loaded = false, db = null;
+  let chats = {};               // doc id -> {messages: [{role, text, at}], pending, updated_at}
+  const drafts = {};            // doc id -> text being typed
+  const chatState = {};         // doc id -> message under the form
+  const busy = {};              // doc id -> AbortController while Claude is answering
+  const live = {};              // doc id -> the answer streamed so far
+  const copyText = {};          // doc id -> context text shown when the clipboard is refused
+  let sample = null, sampleOff = false, lessonsText = '';
+  let rerenderWhenIdle = false;
+
+  function setFilter(sym) {
+    filter = sym;
+    try { localStorage.setItem('hyp-filter', sym); } catch (e) {}
+    syncChips(); render();
+  }
+  function setView(v) {
+    view = v;
+    try { localStorage.setItem('hyp-view', v); } catch (e) {}
+    syncChips(); render();
+  }
+  function syncChips() {
+    chips.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.sym === filter)));
+    viewChip.setAttribute('aria-pressed', String(view === 'review'));
+  }
+  chips.forEach(c => c.addEventListener('click', () => setFilter(c.dataset.sym)));
+  viewChip.addEventListener('click', () => setView(view === 'review' ? 'plans' : 'review'));
+  syncChips();
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch])); }
+  function symClass(sym) {
+    const s = String(sym || '').toUpperCase();
+    return s.startsWith('FDAX') ? 'fdax' : s.startsWith('FESX') ? 'fesx' : s.startsWith('ES') ? 'es' : s.startsWith('NQ') ? 'nq' : 'other';
+  }
+  const DAYS = ['вс','пн','вт','ср','чт','пт','сб'];
+  function dateParts(d) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(d || ''));
+    if (!m) return null;
+    const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return { text: `${m[3]}.${m[2]}.${m[1]}`, day: DAYS[dt.getUTCDay()] };
+  }
+  function fmtDate(d) { const p = dateParts(d); return p ? `${p.text} <span class="session">${p.day}</span>` : esc(d); }
+  function fmtRun(iso) {
+    if (!iso) return '';
+    const t = new Date(iso); if (isNaN(t)) return esc(iso);
+    return t.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  const sec = t => `<div class="sec">${t}</div>`;
+  const prose = s => `<div class="text prose">${esc(s).split(/\n{2,}/).map(p => `<p>${p}</p>`).join('')}</div>`;
+  function verdictPill(r) {
+    const v = String(r.verdict || '').toLowerCase();
+    const vc = v.indexOf('не по плану') >= 0 ? 'bad' : v.indexOf('частично') >= 0 ? 'warn' : v.indexOf('по плану') >= 0 ? 'ok' : 'none';
+    return `<span class="verdict ${vc}">${esc(r.verdict || 'разбор')}</span>`;
+  }
+  function shot(id, cap, alt, caption) {
+    return `<figure><button type="button" class="shot" data-img="${esc(id)}" data-cap="${esc(cap)}" aria-label="Открыть скрин в полном размере"><img src="/_blob/${esc(id)}" alt="${esc(alt)}" loading="lazy"></button>
+      <figcaption>${caption}</figcaption></figure>`;
+  }
+  function lessonsList(r) {
+    const les = Array.isArray(r.lessons) ? r.lessons : (r.lessons ? String(r.lessons).split(/\n+/) : []);
+    const items = les.filter(x => String(x).trim());
+    return items.length ? `<ul class="lessons">${items.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  }
+  function biasTag(b) {
+    const v = String(b).toLowerCase();
+    const bull = /bull|long|лонг|бычий/.test(v), bear = /bear|short|шорт|медвежий/.test(v);
+    const cls = bull && !bear ? 'bull' : bear && !bull ? 'bear' : '';
+    return `<span class="bias ${cls}">${cls === 'bull' ? '▲ ' : cls === 'bear' ? '▼ ' : ''}${esc(b)}</span>`;
+  }
+  function head(d, extra) {
+    return `<div class="head">
+      <span class="date">${fmtDate(d.date)}</span>
+      <span class="pill ${symClass(d.symbol)}">${esc(d.symbol || '?')}</span>
+      <span class="session">${esc(d.session || '')}${d.run_at ? ' · план ' + esc(fmtRun(d.run_at)) : ''}</span>
+      ${extra || ''}
+      ${d.bias ? biasTag(d.bias) : ''}
+    </div>`;
+  }
+
+  // ---- view 1: the plan card (with a short review summary when one exists) ----
+  function planCard(d) {
+    const img = d.image ? shot(d.image, `План · ${d.symbol} · ${d.date}`, `H1-скрин гипотезы ${d.symbol} на ${d.date}`, `H1 · ${esc(d.symbol)} · нажми, чтобы открыть в полном размере`)
+      : `<div class="missing">Скрин к этой записи не приложен</div>`;
+    const hasT = Array.isArray(d.theses) && d.theses.length;
+    // a plan written as theses (since 25.11.2026): the table is the plan, the long texts are kept one click away
+    const table = hasT ? sec('План по тезисам') + `<div class="tablewrap"><table class="theses plan"><thead><tr><th>Тезис</th><th>План</th><th>Почему</th></tr></thead><tbody>${
+        d.theses.map(t => `<tr><td class="name">${esc(t.thesis || '')}</td><td class="num" data-label="План">${esc(t.plan || '—')}</td><td data-label="Почему">${esc(t.why || '—')}</td></tr>`).join('')}</tbody></table></div>` : '';
+    const text = d.text ? (hasT ? '' : sec('Пояснение с графика')) + `<div class="text"><pre>${esc(d.text)}</pre></div>` : '';
+    const notes = d.notes ? sec('Логика D1 → H4 → H1') + prose(d.notes) : '';
+    const macro = d.macro ? sec('Макро и новости') + prose(d.macro) : '';
+    const more = hasT && (d.text || d.notes || d.macro) ? `<details class="plan-more"><summary>Подробнее: текст с графика, логика, макро</summary>${d.text ? sec('Текст с графика') + text : ''}${notes}${macro}</details>` : '';
+    let review = '', vpill = '';
+    if (d.review && typeof d.review === 'object') {
+      const r = d.review; vpill = verdictPill(r);
+      review = `<div class="review">${sec('Постфактум-разбор')}
+        <div class="line">${vpill}${r.score ? `<span>POI достигнуто: ${esc(r.score)}</span>` : ''}${r.run_at ? `<span>разбор ${esc(fmtRun(r.run_at))}</span>` : ''}
+          <button type="button" class="linkbtn open-review" data-sym="${esc(String(d.symbol || '').replace(/[^A-Za-z]/g, '').toUpperCase())}">Открыть полный анализ</button></div>
+        ${r.summary ? `<div class="summary">${esc(r.summary)}</div>` : ''}
+        ${sec('Уроки') + lessonsList(r)}</div>`;
+    }
+    return head(d, vpill) + (d.summary ? `<div class="summary">${esc(d.summary)}</div>` : '') + img + (hasT ? table + more : text + notes + macro) + review;
+  }
+
+  // ---- view 2: the full post-factum analysis, written to be read by a person ----
+  const WHO = { user: 'Майкл', assistant: 'Claude в карточке', agent: 'Рабочий агент' };
+  function chatBlock(d) {
+    const c = chats[d.id] || {};
+    const msgs = Array.isArray(c.messages) ? c.messages : [];
+    const val = drafts[d.id] != null ? drafts[d.id] : '';
+    const isBusy = !!busy[d.id];
+    const bubbles = msgs.map(m => `<div class="msg ${esc(WHO[m.role] ? m.role : 'assistant')}"><span class="who">${esc(WHO[m.role] || m.role || '')}${m.at ? ' · ' + esc(fmtRun(m.at)) : ''}</span>${esc(m.text || '')}</div>`).join('')
+      + (isBusy ? `<div class="msg assistant${live[d.id] ? '' : ' pending-live'}"><span class="who">Claude в карточке</span><span id="live-${esc(d.id)}">${esc(live[d.id] || 'Думаю…')}</span></div>` : '');
+    const state = chatState[d.id] || (msgs.length ? (c.pending ? 'Рабочий агент прочитает переписку при следующем запуске' : 'Переписка учтена рабочим агентом') : '');
+    const canAsk = !!db && !!sample && !sampleOff;
+    return sec('Обсуждение дня') + `<div class="chat">
+      <div class="hint">Напиши наблюдение, вопрос или поправку. Claude в карточке отвечает сразу и видит план, разбор и уроки этого дня; графика и инструментов у него нет, скилл он не меняет. Всю переписку читает рабочий агент при следующем запуске и вносит поправки в свои уроки.</div>
+      ${bubbles ? `<div class="msgs">${bubbles}</div>` : ''}
+      <textarea id="ch-${esc(d.id)}" data-id="${esc(d.id)}" placeholder="Например: расширение было не из-за новости, а из-за снятия недельного лоя. Или вопрос: почему ты решил, что зона H4 должна была удержать цену?"${isBusy ? ' disabled' : ''}>${esc(val)}</textarea>
+      <div class="row">
+        ${canAsk ? `<button type="button" class="primary chat-ask" data-id="${esc(d.id)}"${isBusy ? ' disabled' : ''}>Спросить Claude</button>` : ''}
+        <button type="button" class="${canAsk ? 'ghost' : 'primary'} chat-note" data-id="${esc(d.id)}"${db && !isBusy ? '' : ' disabled'}>Оставить заметку агенту</button>
+        ${isBusy ? `<button type="button" class="ghost chat-stop" data-id="${esc(d.id)}">Стоп</button>` : ''}
+        <button type="button" class="ghost chat-copy" data-id="${esc(d.id)}">Скопировать контекст дня</button>
+        <span class="state" id="chs-${esc(d.id)}">${esc(state)}</span>
+      </div>
+      ${copyText[d.id] ? `<textarea class="copybox" id="cp-${esc(d.id)}" readonly>${esc(copyText[d.id])}</textarea>` : ''}
+    </div>`;
+  }
+  const cut = (s, n) => { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + ' …' : s; };
+  function dayData(d) {
+    const r = d.review || {};
+    const part = (label, v) => v && String(v).trim() ? `; ${label} — ${v}` : '';
+    const th = Array.isArray(r.theses) ? r.theses.map(t => `- ${t.thesis}: план — ${t.plan}; факт — ${t.fact}; план − факт — ${t.delta}` + part('техника', t.tech) + part('макро', t.macro) + part('как учтём', t.action)).join('\n') : '';
+    const unp = Array.isArray(r.unplanned) ? r.unplanned.map(u => `- ${u.what}` + part('техника', u.tech) + part('макро', u.macro) + part('как учтём', u.action)).join('\n') : '';
+    const poi = Array.isArray(r.poi) ? r.poi.map(p => `- ${p.name}: план — ${p.plan}; факт — ${p.fact}`).join('\n') : '';
+    const les = Array.isArray(r.lessons) ? r.lessons.map((x, i) => `${i + 1}. ${x}`).join('\n') : String(r.lessons || '');
+    return [
+      `Инструмент: ${d.symbol}. Дата плана: ${d.date}. Сессия: ${d.session || ''}. Bias плана: ${d.bias || ''}. Документ доски: ${d.id}.`,
+      d.summary ? `ПЛАН КОРОТКО: ${cut(d.summary, 1500)}` : '',
+      d.text ? `ТЕКСТ ПЛАНА С ГРАФИКА:\n${cut(d.text, 5000)}` : '',
+      d.notes ? `ЛОГИКА ПЛАНА (D1 → H4 → H1):\n${cut(d.notes, 7000)}` : '',
+      d.macro ? `МАКРО В ПЛАНЕ:\n${cut(d.macro, 4000)}` : 'МАКРО В ПЛАНЕ: не было.',
+      `РАЗБОР. Вердикт: ${r.verdict || ''}. POI достигнуто: ${r.score || ''}.${r.fact && r.fact.pct_adr != null ? ` Ход сессии ${r.fact.pct_adr}% ADR (${r.fact.zone || ''}).` : ''}`,
+      r.summary ? `ГЛАВНОЕ: ${cut(r.summary, 1500)}` : '',
+      th ? `ТАБЛИЦА «ПЛАН − ФАКТ» ПО ТЕЗИСАМ (разница 0 = тезис отработал):\n${cut(th, 9000)}` : '',
+      unp ? `ЧТО ПРИШЛО НЕ ПО ПЛАНУ:\n${cut(unp, 5000)}` : '',
+      r.planned ? `ЧТО ПЛАНИРОВАЛОСЬ:\n${cut(r.planned, 5000)}` : '',
+      poi ? `ПЛАН ПРОТИВ ФАКТА ПО ТОЧКАМ:\n${poi}` : '',
+      r.text ? `ЧТО ПОЛУЧИЛОСЬ:\n${cut(r.text, 6000)}` : '',
+      r.technical ? `ТЕХНИЧЕСКИЕ ФАКТОРЫ:\n${cut(r.technical, 6000)}` : '',
+      r.drivers ? `МАКРО-ФАКТОРЫ:\n${cut(r.drivers, 6000)}` : '',
+      r.conclusions ? `ВЫВОДЫ И ПОЧЕМУ:\n${cut(r.conclusions, 6000)}` : '',
+      les ? `УРОКИ ЭТОГО РАЗБОРА:\n${cut(les, 4000)}` : '',
+      lessonsText ? `ВСЕ АКТИВНЫЕ УРОКИ АГЕНТА:\n${cut(lessonsText, 6000)}` : ''
+    ].filter(Boolean).join('\n\n');
+  }
+  const RULES = 'Ты — Claude, встроенный в карточку постфактум-разбора на «Доске гипотез» трейдера Майкла. Обсуди с ним этот торговый день. Ниже — план, сделанный до сессии, и разбор после неё, написанные рабочим агентом.\n\n'
+    + 'Правила. Отвечай по-русски, по делу, обычно 2–6 предложений, без вступлений и воды. Опирайся только на данные ниже: цены, время и события не выдумывай; если данных не хватает, скажи, чего именно. '
+    + 'У тебя нет графика, инструментов и доступа к скиллу, ты ничего не меняешь сам: всю переписку прочитает рабочий агент при следующем запуске и внесёт поправки в свои уроки. '
+    + 'Поэтому, когда из разговора следует поправка, уточнение урока или наблюдение, которое стоит запомнить, заверши ответ отдельной строкой «Для агента: …» с точной формулировкой. '
+    + 'Не соглашайся из вежливости: если Майкл неправ по данным, скажи это и покажи, на что опираешься; если прав — прямо признай ошибку разбора. Его опыт рынка важнее выводов агента, но факты дня важнее обоих. '
+    + 'Термины Майкла: POI, FVG+ и FVG- (лонговая и шортовая зона), части зоны Open / 0.5 / FF, IDM, DR, SMT, ADR, PO3.\n\n=== ДАННЫЕ ДНЯ ===\n\n';
+  function turnsFor(d, msgs) {
+    const turns = [{ role: 'user', content: RULES + dayData(d) }];
+    for (const m of msgs) {
+      if (!m.text) continue;
+      if (m.role === 'assistant') turns.push({ role: 'assistant', content: m.text });
+      else turns.push({ role: 'user', content: m.role === 'agent' ? '[Сообщение рабочего агента] ' + m.text : m.text });
+    }
+    return turns;
+  }
+  const ERR = { not_granted: 'Claude в карточке не разрешён для этой страницы. Заметка сохранена, агент её прочитает.',
+    sampling_disabled: 'Claude в карточке недоступен для этого аккаунта. Заметка сохранена, агент её прочитает.',
+    rate_limited: 'Слишком много запросов или исчерпан лимит. Сообщение сохранено, попробуй позже.',
+    session_expired: 'Нужно войти в Claude заново. Сообщение сохранено.',
+    refused: 'Claude отказался отвечать на это сообщение. Оно сохранено для агента.',
+    prompt_too_large: 'Переписка стала слишком длинной для ответа в карточке. Сообщение сохранено для агента.',
+    cancelled: 'Ответ остановлен. Сообщение сохранено.' };
+  async function saveChat(id, messages) {
+    await db.collection('chats').doc(id).set({ messages: messages, pending: true, updated_at: new Date().toISOString(), plan_id: id });
+  }
+  async function sendChat(id, ask) {
+    const d = docs.find(x => x.id === id), ta = document.getElementById('ch-' + id);
+    if (!d || !ta || !db || busy[id]) return;
+    const text = (ta.value || '').trim();
+    if (!text) { chatState[id] = 'Сначала напиши сообщение.'; document.getElementById('chs-' + id).textContent = chatState[id]; return; }
+    const base = Array.isArray((chats[id] || {}).messages) ? (chats[id].messages).slice() : [];
+    const msgs = base.concat([{ role: 'user', text: text, at: new Date().toISOString() }]);
+    delete drafts[id]; ta.blur();
+    chats[id] = Object.assign({}, chats[id], { messages: msgs, pending: true });
+    try { await saveChat(id, msgs); }
+    catch (err) { drafts[id] = text; chats[id] = Object.assign({}, chats[id], { messages: base }); chatState[id] = 'Не удалось сохранить' + (err && err.code ? ' (' + err.code + ')' : '') + '. Текст остался в поле.'; render(); return; }
+    if (!ask || !sample || sampleOff) { chatState[id] = 'Заметка сохранена. Рабочий агент прочитает её при следующем запуске.'; render(); return; }
+    const ctl = new AbortController();
+    busy[id] = ctl; live[id] = ''; chatState[id] = ''; render();
+    let answer = '', note = '';
+    try {
+      const res = await sample(turnsFor(d, msgs), { cache: false, signal: ctl.signal, onText: u => {
+        live[id] = u.text; const el = document.getElementById('live-' + id);
+        if (el) { el.textContent = u.text; el.parentNode.classList.remove('pending-live'); } } });
+      answer = res.text; if (res.truncated) note = 'Ответ оборван по длине.';
+    } catch (e) {
+      const code = e && e.code;
+      if (code === 'not_granted' || code === 'sampling_disabled' || code === 'not_declared' || code === 'capability_disabled' || code === 'capability_removed') sampleOff = true;
+      answer = code === 'refused' ? '' : ((e && e.text) || '');
+      note = ERR[code] || 'Ответ не получен из-за сбоя связи. Сообщение сохранено, можно спросить ещё раз.';
+    }
+    delete busy[id]; delete live[id];
+    if (answer) {
+      const withAnswer = msgs.concat([{ role: 'assistant', text: answer, at: new Date().toISOString() }]);
+      chats[id] = Object.assign({}, chats[id], { messages: withAnswer });
+      try { await saveChat(id, withAnswer); } catch (err) { note = 'Ответ показан, но не сохранился' + (err && err.code ? ' (' + err.code + ')' : '') + '.'; }
+    }
+    chatState[id] = note || 'Рабочий агент прочитает переписку при следующем запуске.';
+    render();
+  }
+  async function copyContext(id) {
+    const d = docs.find(x => x.id === id); if (!d) return;
+    const text = 'Обсуждаем торговый день по записи доски гипотез ' + id + ' (https://claude.ai/artifact/7jKxzphbLp3jne2UU67UjE). Работай по скиллу daily-trading-plan: это постфактум-разбор, мои слова ниже — поправки и наблюдения, их нужно учесть в LESSONS.md.\n\n' + dayData(d) + '\n\nМОИ НАБЛЮДЕНИЯ:\n';
+    try { await navigator.clipboard.writeText(text); delete copyText[id]; chatState[id] = 'Контекст дня скопирован. Вставь его в чат с Claude, где есть доступ к графику и скиллу.'; }
+    catch (e) { copyText[id] = text; chatState[id] = 'Буфер обмена недоступен: текст ниже, выдели и скопируй.'; }
+    render();
+    const box = document.getElementById('cp-' + id); if (box) { box.focus(); box.select(); }
+  }
+  function reviewCard(d) {
+    const r = d.review;
+    const figs = (d.image ? shot(d.image, `План · ${d.symbol} · ${d.date}`, `План ${d.symbol} на ${d.date}`, `<b>План.</b> Скрин, сделанный до сессии`) : '')
+      + (r.image ? shot(r.image, `План и факт · ${d.symbol} · ${d.date}`, `План и факт ${d.symbol} за ${d.date}`, `<b>Факт.</b> Синяя сплошная линия — как цена прошла на самом деле, поверх плана`) : '');
+    let poi = '';
+    if (Array.isArray(r.poi) && r.poi.length) {
+      poi = `<div class="tablewrap"><table class="poi"><thead><tr><th>Точка</th><th>План</th><th>Факт</th></tr></thead><tbody>${
+        r.poi.map(p => `<tr><td>${esc(p.name || '')}</td><td>${esc(p.plan || '')}</td><td>${esc(p.fact || '')}</td></tr>`).join('')}</tbody></table></div>`;
+    }
+    if (Array.isArray(r.theses) && r.theses.length) {
+      // the table format: "plan - fact = 0" needs no words; a difference gets its reasons and what changes next time
+      const isOk = t => t.ok === true || String(t.delta == null ? '' : t.delta).trim() === '0';
+      const cell = v => esc(v == null || String(v).trim() === '' ? '—' : v);
+      const rows = r.theses.map(t => isOk(t)
+        ? `<tr class="ok"><td class="name">${esc(t.thesis)}</td><td class="num" data-label="План">${cell(t.plan)}</td><td class="num" data-label="Факт">${cell(t.fact)}</td><td data-label="План − факт"><span class="verdict ok">0 · отлично</span></td><td class="none" colspan="3"></td></tr>`
+        : `<tr class="diff"><td class="name">${esc(t.thesis)}</td><td class="num" data-label="План">${cell(t.plan)}</td><td class="num" data-label="Факт">${cell(t.fact)}</td><td data-label="План − факт"><span class="delta">${cell(t.delta)}</span></td><td data-label="Почему, техника">${cell(t.tech)}</td><td data-label="Почему, макро">${cell(t.macro)}</td><td data-label="Как учтём">${cell(t.action)}</td></tr>`).join('');
+      const okCount = r.theses.filter(isOk).length;
+      const un = Array.isArray(r.unplanned) ? r.unplanned.filter(u => u && (u.what || u.action)) : [];
+      const unRows = un.map(u => `<tr class="diff"><td class="name">${cell(u.what)}</td><td data-label="Почему, техника">${cell(u.tech)}</td><td data-label="Почему, макро">${cell(u.macro)}</td><td data-label="Как учтём">${cell(u.action)}</td></tr>`).join('');
+      return head(d, verdictPill(r))
+        + `<div class="line">${r.score ? `<span>POI достигнуто: ${esc(r.score)}</span>` : ''}${r.fact && r.fact.pct_adr != null ? `<span>ход сессии ${esc(r.fact.pct_adr)}% ADR${r.fact.zone ? ' · ' + esc(r.fact.zone) : ''}</span>` : ''}${r.run_at ? `<span>разбор ${esc(fmtRun(r.run_at))}</span>` : ''}</div>`
+        + (r.summary ? `<div class="summary">${esc(r.summary)}</div>` : '')
+        + (figs ? `<div class="pair">${figs}</div>` : `<div class="missing">Скрины к разбору не приложены</div>`)
+        + (d.text ? `<details class="plan-text"><summary>Текст плана с графика</summary><pre>${esc(d.text)}</pre></details>` : '')
+        + sec('План − факт по тезисам')
+        + `<div class="tally">Совпало ${okCount} из ${r.theses.length}. Там, где разница ноль, пояснений нет.</div>`
+        + `<div class="tablewrap"><table class="theses"><thead><tr><th>Тезис плана</th><th>План</th><th>Факт</th><th>План − факт</th><th>Почему, техника</th><th>Почему, макро</th><th>Как учтём</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        + sec('Что пришло не по плану')
+        + (unRows ? `<div class="tablewrap"><table class="theses"><thead><tr><th>Что произошло</th><th>Почему, техника</th><th>Почему, макро</th><th>Как учтём в будущем</th></tr></thead><tbody>${unRows}</tbody></table></div>`
+                  : `<div class="tally">Ничего сверх плана: всё, что произошло, в плане было.</div>`)
+        + (r.lessons ? sec('Уроки на будущее') + lessonsList(r) : '')
+        + chatBlock(d);
+    }
+    const planned = r.planned || d.summary || '';
+    return head(d, verdictPill(r))
+      + `<div class="line">${r.score ? `<span>POI достигнуто: ${esc(r.score)}</span>` : ''}${r.fact && r.fact.pct_adr != null ? `<span>ход сессии ${esc(r.fact.pct_adr)}% ADR${r.fact.zone ? ' · ' + esc(r.fact.zone) : ''}</span>` : ''}${r.run_at ? `<span>разбор ${esc(fmtRun(r.run_at))}</span>` : ''}</div>`
+      + (r.summary ? `<div class="summary">${esc(r.summary)}</div>` : '')
+      + (figs ? `<div class="pair">${figs}</div>` : `<div class="missing">Скрины к разбору не приложены</div>`)
+      + (planned ? sec('Что планировалось') + prose(planned) : '')
+      + (d.text ? `<details class="plan-text"><summary>Текст плана с графика</summary><pre>${esc(d.text)}</pre></details>` : '')
+      + (r.text || poi ? sec('Что получилось по факту') + poi + (r.text ? prose(r.text) : '') : '')
+      + (r.technical ? sec('Технические факторы') + prose(r.technical) : '')
+      + (r.drivers ? sec('Макро-факторы') + prose(r.drivers) : '')
+      + (r.conclusions || r.lessons ? sec('Выводы и почему') + (r.conclusions ? prose(r.conclusions) : '') + lessonsList(r) : '')
+      + chatBlock(d);
+  }
+
+  function render() {
+    const active = document.activeElement;
+    if (active && active.tagName === 'TEXTAREA' && !active.readOnly && list.contains(active)) { rerenderWhenIdle = true; return; }   // don't wipe a message being typed
+    rerenderWhenIdle = false;
+    const bySym = docs.filter(d => !filter || String(d.symbol || '').toUpperCase().startsWith(filter));
+    const shown = view === 'review' ? bySym.filter(d => d.review && typeof d.review === 'object') : bySym;
+    list.querySelectorAll('article.entry, h2.day').forEach(n => n.remove());
+    empty.hidden = shown.length > 0;
+    if (view === 'review') {
+      emptyTitle.textContent = loaded && docs.length ? 'Разборов пока нет' : 'Пока ни одной гипотезы';
+      emptyText.textContent = 'Постфактум-анализ появляется на следующий торговый день, по каждому инструменту отдельно: FDAX1! и FESX1! после запуска в 8:45, ES1! и NQ1! после запуска в 15:15.';
+    } else {
+      emptyTitle.textContent = (loaded && docs.length && filter) ? 'По этому инструменту гипотез пока нет' : 'Пока ни одной гипотезы';
+      emptyText.textContent = 'Планы появляются после утреннего (8:45, FDAX1! и FESX1!) и дневного (15:15, ES1! и NQ1!) запуска.';
+    }
+    const total = view === 'review' ? docs.filter(d => d.review && typeof d.review === 'object').length : docs.length;
+    status.textContent = docs.length ? `${shown.length} из ${total}` : '';
+    let lastDay = null;
+    for (const d of shown) {
+      if (view === 'review' && d.date !== lastDay) {
+        lastDay = d.date;
+        const h = document.createElement('h2'); h.className = 'day';
+        const p = dateParts(d.date); h.textContent = p ? `${p.text}, ${p.day}` : String(d.date || '');
+        list.appendChild(h);
+      }
+      const a = document.createElement('article');
+      a.className = 'entry';
+      a.innerHTML = view === 'review' ? reviewCard(d) : planCard(d);
+      list.appendChild(a);
+    }
+  }
+
+  // day chat
+  list.addEventListener('input', e => { const t = e.target; if (t.tagName === 'TEXTAREA' && t.dataset.id) drafts[t.dataset.id] = t.value; });
+  list.addEventListener('focusout', e => { if (e.target.tagName === 'TEXTAREA' && rerenderWhenIdle) setTimeout(render, 0); });
+  list.addEventListener('keydown', e => {
+    const t = e.target;
+    if (t.tagName === 'TEXTAREA' && t.dataset.id && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendChat(t.dataset.id, true); }
+  });
+  list.addEventListener('click', async e => {
+    const ask = e.target.closest('button.chat-ask'); if (ask) { sendChat(ask.dataset.id, true); return; }
+    const noteBtn = e.target.closest('button.chat-note'); if (noteBtn) { sendChat(noteBtn.dataset.id, false); return; }
+    const stop = e.target.closest('button.chat-stop'); if (stop) { const c = busy[stop.dataset.id]; if (c) c.abort(); return; }
+    const copy = e.target.closest('button.chat-copy'); if (copy) { copyContext(copy.dataset.id); return; }
+    const open = e.target.closest('button.open-review');
+    if (open) {
+      filter = known.find(k => k && open.dataset.sym.startsWith(k)) || '';
+      try { localStorage.setItem('hyp-filter', filter); } catch (err) {}
+      setView('review'); window.scrollTo(0, 0); return;
+    }
+    const b = e.target.closest('button.shot');
+    if (b) { openLb(b.dataset.img, b.dataset.cap); return; }
+  });
+
+  // Lightbox
+  const lb = document.createElement('div');
+  lb.className = 'lb'; lb.hidden = true; lb.setAttribute('role', 'dialog'); lb.setAttribute('aria-modal', 'true'); lb.setAttribute('aria-label', 'Скрин в полном размере');
+  lb.innerHTML = `<div class="tools"><span class="cap" id="lb-cap"></span><button type="button" id="lb-fit">По ширине</button><button type="button" id="lb-close">Закрыть</button></div><img id="lb-img" alt="">`;
+  document.body.appendChild(lb);
+  const lbImg = lb.querySelector('#lb-img'), lbCap = lb.querySelector('#lb-cap'), lbFit = lb.querySelector('#lb-fit'), lbClose = lb.querySelector('#lb-close');
+  let lastFocus = null;
+  function openLb(id, cap) {
+    lbImg.src = '/_blob/' + id; lbImg.alt = cap; lbCap.textContent = cap;
+    lb.classList.toggle('fit', window.innerWidth < 900); lbFit.textContent = lb.classList.contains('fit') ? '1:1' : 'По ширине';
+    lastFocus = document.activeElement; lb.hidden = false; document.body.style.overflow = 'hidden'; lb.scrollTop = 0; lb.scrollLeft = 0; lbClose.focus();
+  }
+  function closeLb() { lb.hidden = true; lbImg.src = ''; document.body.style.overflow = ''; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+  lbClose.addEventListener('click', closeLb);
+  lbFit.addEventListener('click', () => { lb.classList.toggle('fit'); lbFit.textContent = lb.classList.contains('fit') ? '1:1' : 'По ширине'; });
+  lb.addEventListener('click', e => { if (e.target === lb) closeLb(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !lb.hidden) closeLb(); });
+
+  async function start() {
+    render();
+    db = window.claude && window.claude.use ? await window.claude.use('db') : null;
+    if (!db) { status.textContent = 'База недоступна в этом окне'; return; }
+    db.collection('hypotheses').orderBy('date', 'desc').limit(240).onSnapshot(snap => {
+      docs = snap.docs.filter(s => s.exists).map(s => Object.assign({}, s.data(), { id: s.id }));
+      docs.sort((x, y) => (y.date || '').localeCompare(x.date || '') || (y.run_at || '').localeCompare(x.run_at || ''));
+      loaded = true;
+      render();
+    }, err => { status.textContent = 'Ошибка чтения: ' + (err && err.code ? err.code : 'unknown'); });
+    db.collection('chats').limit(500).onSnapshot(snap => {
+      const next = {};
+      snap.docs.forEach(s => { if (s.exists) next[s.id] = s.data(); });
+      for (const id in busy) if (chats[id]) next[id] = chats[id];      // keep the turn being answered
+      chats = next;
+      render();
+    }, () => {});
+    window.claude.use('sample').then(s => { sample = s; render(); }, () => {});
+    const panel = document.getElementById('lessons');
+    db.doc('meta/lessons').onSnapshot(s => {
+      const m = s.exists ? s.data() : null;
+      panel.hidden = !(m && m.text);
+      lessonsText = m && m.text ? m.text : '';
+      if (m && m.text) {
+        document.getElementById('lessons-text').textContent = m.text;
+        document.getElementById('lessons-meta').textContent = (m.count ? '· ' + m.count : '') + (m.updated_at ? ' · обновлено ' + fmtRun(m.updated_at) : '');
+      }
+    }, () => { panel.hidden = true; });
+  }
+  start();
+})();
+</script>

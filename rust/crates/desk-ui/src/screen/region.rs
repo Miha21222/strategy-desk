@@ -49,6 +49,8 @@ pub struct RegionUi {
     /// The factor whose explanation is open.
     pub factor: Option<String>,
     pub talk: TalkDraft,
+    /// Which instrument «Траектория ОТТ» shows.
+    pub ott_tab: usize,
 }
 
 /// What the view asks of the screen.
@@ -57,6 +59,8 @@ pub enum RegionAction {
     None,
     Peek,
     OpenShot(usize),
+    /// A picture of «Траектория ОТТ» (index into the window's `ott.shots`).
+    OpenOttShot(usize),
     /// Open a vault note (vault-relative) in the system's app.
     OpenNote(String),
 }
@@ -172,6 +176,13 @@ pub fn show(
                 human_said(ui, p, h, None);
             }
             no_data(ui, p, t("macro.noData"));
+            // The skill's plan does not need the macro review (the laptop
+            // runs only the skill): shown, and «Построить план сейчас» today.
+            if !snap_r.ott.is_empty() || is_today(cx) {
+                if let Some(i) = ott_card(ui, cx, st, tex, snap, out) {
+                    action = RegionAction::OpenOttShot(i);
+                }
+            }
             return action;
         }
         RegionLayout::AskOnly => {
@@ -203,7 +214,6 @@ pub fn show(
     super::memory::remember(ui, p, snap_r.remember.as_ref());
     super::memory::drift(ui, p, snap_r.drift.as_ref());
 
-    let verdict = snap_r.verdict.as_deref();
     let split = scale.map(|s| split_factors(&s.factors));
     kit::grid2(
         ui,
@@ -213,8 +223,8 @@ pub fn show(
             }
         },
         |ui| {
-            if let Some(i) = todo(ui, p, scale, verdict, snap_r, tex, snap, out) {
-                action = RegionAction::OpenShot(i);
+            if let Some(i) = ott_card(ui, cx, st, tex, snap, out) {
+                action = RegionAction::OpenOttShot(i);
             }
         },
     );
@@ -279,6 +289,36 @@ pub fn show(
         &mut action,
     );
     action
+}
+
+fn is_today(cx: &RegionCtx<'_>) -> bool {
+    cx.date
+        == chrono::Utc::now()
+            .with_timezone(&desk_core::windows::KYIV)
+            .date_naive()
+}
+
+/// «Траектория ОТТ» of this window.
+fn ott_card(
+    ui: &mut Ui,
+    cx: &RegionCtx<'_>,
+    st: &mut RegionUi,
+    tex: &mut ShotTextures,
+    snap: &Snapshot,
+    out: &mut Vec<Command>,
+) -> Option<usize> {
+    let snap_r = cx.day.region(cx.region);
+    super::ott::card(
+        ui,
+        cx.p,
+        cx.region,
+        &snap_r.ott,
+        &mut st.ott_tab,
+        is_today(cx) && !cx.busy,
+        tex,
+        snap,
+        out,
+    )
 }
 
 pub fn no_data(ui: &mut Ui, p: &Palette, s: &str) {
@@ -449,17 +489,9 @@ fn hero(ui: &mut Ui, p: &Palette, s: &ScaleFile, res: &ScaleResult, zones: &Zone
     });
 }
 
-#[allow(clippy::too_many_arguments)] // the card reads the whole window
-fn todo(
-    ui: &mut Ui,
-    p: &Palette,
-    scale: Option<&ScaleFile>,
-    verdict: Option<&MacroVerdict>,
-    snap_r: &RegionSnapshot,
-    tex: &mut ShotTextures,
-    snap: &Snapshot,
-    out: &mut Vec<Command>,
-) -> Option<usize> {
+/// The macro review's own «what to do» (the agent's plan lines and the
+/// cancel line); under «Подробнее» since 0.5.
+fn todo(ui: &mut Ui, p: &Palette, scale: Option<&ScaleFile>, verdict: Option<&MacroVerdict>) {
     let opinion: Vec<String> = match verdict.filter(|v| !v.plan.is_empty()) {
         Some(v) => v.plan.clone(),
         None => scale
@@ -468,27 +500,31 @@ fn todo(
             .into_iter()
             .collect(),
     };
-    let mut open = None;
-    kit::card(ui, p, Some(t("macro.todoTitle")), CardKind::Plain, |ui| {
-        if opinion.is_empty() {
-            ui.label(txt(t("macro.noOpinion"), text::BASE, p.fg_muted));
-        } else {
-            kit::bullets(ui, p, &opinion, text::BASE);
-        }
-        let cancel = scale
-            .and_then(|s| s.plan.as_ref())
-            .and_then(|pl| pl.cancel.as_ref());
-        if let (Some(c), true) = (cancel, verdict.is_none_or(|v| v.plan.is_empty())) {
-            kit::tinted(ui, p.bg_elev, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(bold(t("macro.cancelTitle"), text::MD, p.fg));
-                    ui.add(egui::Label::new(txt(c, text::MD, p.fg)).wrap());
+    if opinion.is_empty() {
+        return;
+    }
+    kit::card(
+        ui,
+        p,
+        Some(t("desk.ott.agentPlan")),
+        CardKind::Plain,
+        |ui| {
+            {
+                kit::bullets(ui, p, &opinion, text::BASE);
+            }
+            let cancel = scale
+                .and_then(|s| s.plan.as_ref())
+                .and_then(|pl| pl.cancel.as_ref());
+            if let (Some(c), true) = (cancel, verdict.is_none_or(|v| v.plan.is_empty())) {
+                kit::tinted(ui, p.bg_elev, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(bold(t("macro.cancelTitle"), text::MD, p.fg));
+                        ui.add(egui::Label::new(txt(c, text::MD, p.fg)).wrap());
+                    });
                 });
-            });
-        }
-        open = shots::inline(ui, p, tex, snap, snap_r.shots.as_ref(), out);
-    });
-    open
+            }
+        },
+    );
 }
 
 // ---------------------------------------------------------------- «Почему так»
@@ -926,6 +962,9 @@ fn more(
         t("macro.more"),
         egui::Id::NULL.with(("more", cx.region.as_str())),
         |ui| {
+            // «Что делать» of the macro review lives here since 0.5:
+            // «Траектория ОТТ» took its place on the screen.
+            todo(ui, p, scale, snap_r.verdict.as_deref());
             if let Some(i) = shots::card(ui, p, tex, snap, snap_r.shots.as_ref(), out) {
                 *action = RegionAction::OpenShot(i);
             }

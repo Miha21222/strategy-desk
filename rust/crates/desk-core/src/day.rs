@@ -94,6 +94,9 @@ pub fn day_files(date: NaiveDate) -> Vec<String> {
             v.push(names::state_path(&names::state_file(k, date)));
         }
         v.push(names::region_note(date, r));
+        for sym in crate::ott::symbols(r) {
+            v.push(names::state_path(&crate::ott::ott_file(date, sym)));
+        }
     }
     for k in [
         StateKind::Review,
@@ -135,6 +138,10 @@ pub struct RegionSnapshot {
     /// left out of the JSON when absent, so the golden dumps stay identical.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub similar: Option<Similar>,
+    /// «Траектория ОТТ»: the daily-trading-plan skill's plans of the window.
+    /// Left out of the JSON when empty, so the golden dumps stay identical.
+    #[serde(default, skip_serializing_if = "crate::ott::Ott::is_empty")]
+    pub ott: crate::ott::Ott,
 }
 
 /// The 20:00 pictures of each window: IB, IB1/IB2, the first break, the morning levels.
@@ -304,6 +311,8 @@ impl Day {
         [
             &self.eu.shots,
             &self.us.shots,
+            &self.eu.ott.shots,
+            &self.us.ott.shots,
             &self.review.shots.eu,
             &self.review.shots.us,
         ]
@@ -345,6 +354,17 @@ fn region_snapshot(input: &DayInput, date: NaiveDate, ds: &str, region: Region) 
         remember: normalize::normalize_remember(remember.as_ref().unwrap_or(&null), ds, region),
         drift: normalize::normalize_drift(drift.as_ref().unwrap_or(&null), ds, region),
         similar: normalize::normalize_similar(similar.as_ref().unwrap_or(&null), ds, region),
+        ott: crate::ott::build(
+            crate::ott::symbols(region)
+                .into_iter()
+                .filter_map(|sym| {
+                    let raw = input.json(&names::state_path(&crate::ott::ott_file(date, sym)))?;
+                    crate::ott::normalize_plan(&raw, ds, sym)
+                })
+                .collect(),
+            ds,
+            region,
+        ),
     }
 }
 
@@ -877,7 +897,7 @@ mod tests {
     fn day_files_cover_what_load_day_reads() {
         let date = d("2026-10-08");
         let files = day_files(date);
-        assert_eq!(files.len(), 29);
+        assert_eq!(files.len(), 33);
         let mut v = vault();
         // Drop everything day_files does not name: the day must not change.
         v.files.retain(|k, _| files.contains(k));

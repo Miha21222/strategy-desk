@@ -1,0 +1,126 @@
+"""Frame of the plan screenshot for the agent's two-chart tabs (skill daily-trading-plan, sections 4 and 5).
+
+In the agent's tabs every chart is a narrow pane (about 860 px for the left chart, 650 px for the right one, 795 px high),
+so the black explanation text cannot run in long lines to the right of the candles. It is wrapped to the pane width
+and put in a band ABOVE the candles; the price range is stretched so that the band stays empty.
+
+usage (tradingview-mcp venv python, -B; the chart of the instrument must be on H1):
+  tv_frame.py plan  --sym X --spec spec.json --points points.json [--past 46] [--future 16] [--font 10] --out frame.json
+        -> rewrites the explanation text inside spec.json (the longest text shape): wrapped lines, font size, anchor in
+           the top left corner under the chart title; computes barSpacing, rightOffset and the price range; saves frame.json.
+           Run it BEFORE tv_draw.py create spec.json.
+  tv_frame.py apply --sym X frame.json
+        -> sets barSpacing, rightOffset and the price range on the chart (run it after all drawings, right before the shot).
+  tv_frame.py restore --sym X [--tf 5]
+        -> back to everyday view: the timeframe (default 5), right offset 10, auto price scale.
+past / future = how many H1 bars before the last bar and how many empty bars after it are in the frame; future grows by
+itself (up to 40) when a POI label would otherwise be cut by the right edge.
+"""
+import sys, json, io, os, textwrap, time, math
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tv_tab
+
+TABLE_W = 215          # css px: the ADR table of the session indicator in the top right corner of every pane
+TITLE_H = 26           # css px: the chart title row in the top left corner
+CHAR_W = 0.57          # average glyph width of the bold text font, in font sizes (measured 23.11.2026: about 0.545)
+LINE_H = 1.15          # line height, in font sizes (measured 23.11.2026: about 1.0-1.1)
+
+
+def wrap_text(text, chars):
+    """Wrap every line to `chars`; continuation lines are indented so the POI lines stay readable."""
+    out = []
+    for ln in text.split("\n"):
+        out += textwrap.wrap(ln, chars, subsequent_indent="   ") or [""]
+    return out
+
+
+def layout(pane_w, pane_h, bars, plan_prices, zone_prices, n_lines, font, future, title_h=TITLE_H):
+    """barSpacing and the price range that leave a free band of n_lines above the candles.
+    bars = [[time, high, low], ...] of the frame; returns dict(bs, ro, lo, hi, anchor_price, band_px)."""
+    band_px = math.ceil(title_h + n_lines * font * LINE_H + 12)
+    prices = [b[1] for b in bars] + [b[2] for b in bars] + list(plan_prices) + list(zone_prices)
+    lo, top = min(prices), max(prices)
+    pad = (top - lo) * 0.06
+    lo -= pad; top += pad
+    f = min(0.6, band_px / pane_h)                       # share of the pane height taken by the text band
+    hi = (top - f * lo) / (1 - f)
+    return {"bs": pane_w / (len(bars) + future), "ro": future, "lo": lo, "hi": hi,
+            "anchor_price": hi - (hi - lo) * (title_h / pane_h), "band_px": band_px, "band_share": round(f, 3)}
+
+
+def fit_future(pane_w, n_bars, last_t, labels, future, cap=40):
+    """Empty bars needed on the right so that every label fits: labels = [(time, text, font size), ...].
+    A label starts at its time and runs to the right; one H1 bar = 3600 s. Never less than `future`, never more than `cap`."""
+    for _ in range(8):
+        bs = pane_w / (n_bars + future)
+        need = max([future] + [(t - last_t) / 3600 + len(text) * font * CHAR_W / bs + 1 for t, text, font in labels])
+        need = min(cap, math.ceil(need))
+        if need <= future:
+            break
+        future = need
+    return future
+
+
+def opt(a, n, d=None):
+    return a[a.index(n) + 1] if n in a else d
+
+
+BARS_JS = """(()=>{const c=%s;const A=window.TradingViewApi;const b=c.getStudyById(c.getAllStudies()[0].id)._study.series().bars();const o=[];
+  for(let i=Math.max(b.firstIndex(),b.lastIndex()-%d+1);i<=b.lastIndex();i++){const v=b.valueAt(i);if(v)o.push([v[0],v[2],v[3]])}
+  let n=0;for(let i=0;i<A.chartsCount();i++)if(A.chart(i)===c)n=i;
+  const cont=[...document.querySelectorAll('.chart-container')][n];const cv=cont.querySelector('canvas').getBoundingClientRect();
+  let lg=0;for(const e of cont.querySelectorAll('[data-name=legend-source-item],[data-name=legend-series-item],[class*=legend] [class*=item]')){
+    const r=e.getBoundingClientRect();if(r.height>0&&(e.innerText||'').trim()&&r.top<cv.top+cv.height/2)lg=Math.max(lg,r.bottom-cv.top)}
+  return JSON.stringify({bars:o,w:cv.width,h:cv.height,res:c.resolution(),sym:c.symbol(),legend:Math.round(lg)})})()"""
+APPLY_JS = """(new Promise(async res=>{const c=%s;const ts=c.getTimeScale();const ps=c.getPanes()[0].getMainSourcePriceScale();
+  for(let k=0;k<2;k++){ts.setBarSpacing(%f);ts.setRightOffset(%f);ps.setAutoScale(false);ps.setVisiblePriceRange({from:%f,to:%f});await new Promise(r=>setTimeout(r,900))}
+  res(JSON.stringify({bs:ts.barSpacing(),ro:ts.rightOffset(),range:ps.getVisiblePriceRange()}))}))"""
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] not in ("plan", "apply", "restore"):
+        raise SystemExit(__doc__)
+    sys.stdout.reconfigure(encoding="utf-8")
+    sym = tv_tab.sym_arg(a)
+    if a[0] == "plan":
+        spec_file, past, future, font = opt(a, "--spec"), int(opt(a, "--past", 46)), int(opt(a, "--future", 16)), int(opt(a, "--font", 10))
+        spec = json.load(io.open(spec_file, encoding="utf-8"))
+        points = json.load(io.open(opt(a, "--points"), encoding="utf-8"))
+        with tv_tab.open_chart(sym) as (page, ch, info):
+            g = json.loads(page.eval(BARS_JS % (ch, past)))
+        if g["res"] != "60":
+            raise SystemExit(f"the chart is on {g['res']}; switch it to H1 first: tv_tab.py tf {sym} 60")
+        texts = [x for x in spec if x.get("shape") == "text"]
+        if not texts:
+            raise SystemExit("no text shapes in the spec")
+        txt = max(texts, key=lambda x: len(x.get("text") or ""))
+        chars = int((g["w"] - TABLE_W) / (font * CHAR_W))
+        lines = wrap_text(" ".join(ln.strip() if ln.startswith("   ") else "\n" + ln for ln in txt["text"].split("\n")).strip("\n").replace(" \n", "\n"), chars)
+        zone = [p["price"] for x in spec if x is not txt and x.get("shape") != "fib_retracement" for p in x["points"]]
+        labels = [(x["points"][0]["time"], x.get("text") or "", (x.get("overrides") or {}).get("fontsize", 14)) for x in texts if x is not txt]
+        future = fit_future(g["w"], len(g["bars"]), g["bars"][-1][0], labels, future)
+        title_h = max(TITLE_H, g.get("legend", 0) + 6)      # the legend may be expanded: title + one row per indicator
+        fr = layout(g["w"], g["h"], g["bars"], [p["price"] for p in points], zone, len(lines), font, future, title_h)
+        txt["text"] = "\n".join(lines)
+        txt["overrides"] = dict(txt.get("overrides") or {}, fontsize=font, wordWrap=False)
+        txt["points"] = [{"time": g["bars"][0][0], "price": round(fr["anchor_price"], 2)}]
+        json.dump(spec, io.open(spec_file, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        fr.update(legend_px=g.get("legend", 0), title_h=title_h, sym=g["sym"], pane=[round(g["w"]), round(g["h"])], lines=len(lines), chars=chars, font=font, past=len(g["bars"]))
+        json.dump(fr, open(opt(a, "--out", os.path.splitext(spec_file)[0] + "_frame.json"), "w"), indent=1)
+        print(json.dumps(fr, ensure_ascii=False)); return
+    if a[0] == "apply":
+        fr = json.load(open([x for x in tv_tab.strip_sym(a)[1:] if not x.startswith("--")][0]))
+        with tv_tab.open_chart(sym) as (page, ch, info):
+            print(page.eval(APPLY_JS % (ch, fr["bs"], fr["ro"], fr["lo"], fr["hi"]), await_promise=True)); return
+    tf = opt(a, "--tf", "5")
+    with tv_tab.open_chart(sym) as (page, ch, info):
+        print(page.eval("""(new Promise(async res=>{const c=%s;const want=%s;if(c.resolution()!==want){c.setResolution(want);
+          for(let i=0;i<40&&c.resolution()!==want;i++)await new Promise(r=>setTimeout(r,250));await new Promise(r=>setTimeout(r,2000));}
+          const ts=c.getTimeScale();ts.setBarSpacing(6);ts.setRightOffset(10);c.getPanes()[0].getMainSourcePriceScale().setAutoScale(true);
+          await new Promise(r=>setTimeout(r,600));res(c.symbol()+' '+c.resolution()+' everyday view')}))""" % (ch, json.dumps(tf)), await_promise=True))
+
+
+if __name__ == "__main__":
+    main()
