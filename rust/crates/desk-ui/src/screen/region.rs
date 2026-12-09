@@ -213,6 +213,11 @@ pub fn show(
     // Note 23 §2: the memory first — what to keep in mind today, and what changed.
     super::memory::remember(ui, p, snap_r.remember.as_ref());
     super::memory::drift(ui, p, snap_r.drift.as_ref());
+    // The trader's decision first (owner's decision of 09.12.2026): where,
+    // how, plan B and the cancel line, before the gauge and the background.
+    if let Some(c) = snap_r.verdict.as_deref().and_then(|v| v.card.as_ref()) {
+        decision_card(ui, p, c);
+    }
 
     let split = scale.map(|s| split_factors(&s.factors));
     kit::grid2(
@@ -486,6 +491,24 @@ fn hero(ui: &mut Ui, p: &Palette, s: &ScaleFile, res: &ScaleResult, zones: &Zone
                 kit::para(ui, txt(why, text::SM, p.fg_muted));
             }
         });
+    });
+}
+
+/// «Решение на окно»: the verdict's `card`, one labelled line each. Silent
+/// when the review wrote no card (reviews before 09.12.2026).
+fn decision_card(ui: &mut Ui, p: &Palette, c: &desk_core::vault::DecisionCard) {
+    let lines = c.lines();
+    if lines.is_empty() {
+        return;
+    }
+    kit::card(ui, p, Some(t("macro.card.title")), CardKind::Plain, |ui| {
+        ui.spacing_mut().item_spacing.y = space::S2;
+        for (key, body) in lines {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(bold(t(key), text::MD, p.fg));
+                ui.add(egui::Label::new(txt(body, text::MD, p.fg)).wrap());
+            });
+        }
     });
 }
 
