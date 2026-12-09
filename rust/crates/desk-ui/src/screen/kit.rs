@@ -275,6 +275,19 @@ pub fn columns(ui: &mut Ui, n: usize, mut cell: impl FnMut(usize, &mut Ui)) {
     });
 }
 
+/// `n` columns when each gets at least `min_col` points, else the cells one
+/// under the other (narrow windows, Windows scaling 125–150 %).
+pub fn columns_or_stack(ui: &mut Ui, n: usize, min_col: f32, mut cell: impl FnMut(usize, &mut Ui)) {
+    let gap = ui.spacing().item_spacing.x;
+    if ui.available_width() >= n as f32 * min_col + (n.saturating_sub(1)) as f32 * gap {
+        columns(ui, n, cell);
+    } else {
+        for i in 0..n {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| cell(i, ui));
+        }
+    }
+}
+
 /// Two cards side by side when there is room (`.macro-grid`: columns of at
 /// least 360 px), else one under the other.
 pub fn grid2(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
