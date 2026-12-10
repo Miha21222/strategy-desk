@@ -731,3 +731,154 @@ fn ott_card_shows_the_skill_plan() {
         );
     }
 }
+
+/// The window review in full (owner's request of 10.12.2026): the decision
+/// card, the gauge, news and calendar, the arguments, the skill's trajectory
+/// and similar days, on a wide and a narrow window.
+fn full_review(width: f32, height: f32) -> Harness<'static, DeskApp> {
+    full_review_with(
+        width,
+        height,
+        serde_json::json!({"set": "Шорт", "day": "Пн", "by": "skill", "alerts": "ok"}),
+    )
+}
+
+fn full_review_with(
+    width: f32,
+    height: f32,
+    indicator: serde_json::Value,
+) -> Harness<'static, DeskApp> {
+    let date = "2026-09-14";
+    let raw = serde_json::json!({
+        "date": date, "symbol": "FDAX1!", "run_at": "2026-09-14T09:34:00+03:00",
+        "bias": "Bearish", "summary": "IB шорт до IB1",
+        "ib": {"side": "short", "reach": "IB1", "window": "10:00–12:00", "in_adr": true,
+               "poi": "POI-2", "why": "IB1 внутри ADR"},
+        "theses": [
+            {"thesis": "POI-1 (Asia H)", "plan": "23410 · 10:15", "why": "снятие Asia H"},
+            {"thesis": "Отмена", "plan": "выше 23480", "why": "FVG-"}
+        ],
+        "indicator": indicator
+    });
+    let plan = desk_core::ott::normalize_plan(&raw, date, "FDAX").unwrap();
+    let mut snap = demo_snapshot(d(date));
+    let mut day = (**snap.day.as_ref().unwrap()).clone();
+    day.eu.ott = desk_core::ott::build(vec![plan], date, Region::Eu);
+    day.eu.similar = Some(sample_similar(date));
+    if let Some(v) = day.eu.verdict.as_ref() {
+        let mut raw = v.raw().clone();
+        raw["card"] = serde_json::json!({
+            "market_state": "Пила, ночь сняла вчерашний максимум и вернулась ниже.",
+            "where": "Шорт от IB к IB1.",
+            "how": "Вход на возврате к POI-1 после снятия Asia H.",
+            "plan_b": "Если IB вверх, жду ретест и не лонгую против фона.",
+            "cancel": "Закрепление выше 23480."
+        });
+        day.eu.verdict = Some(desk_core::vault::Raw::new(raw));
+    }
+    snap.day = Some(Arc::new(day));
+
+    let ctx = egui::Context::default();
+    let clock = Clock::Fixed(parse_now(TODAY).unwrap());
+    let mut app = DeskApp::new(&ctx, clock, None, Some(demo_vault()));
+    app.set_snapshot(snap);
+    app.textures_mut().sync = true;
+    let s = app.screen_mut();
+    s.go(d(date));
+    s.win = Some(WindowId::Eu);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_theme(Theme::Light)
+        .with_context_setup(setup)
+        .build_ui_state(|ui, app: &mut DeskApp| app.draw(ui), app);
+    h.run();
+    h
+}
+
+/// The rect of the first widget whose label is exactly `s`.
+fn rect_of(h: &Harness<'_, DeskApp>, s: &str) -> egui::Rect {
+    h.get_by_label(s).rect()
+}
+
+#[test]
+fn news_args_and_trajectory_stand_right_of_the_gauge() {
+    let h = full_review(1900.0, 2600.0);
+    let card = rect_of(&h, "Решение на окно");
+    let gauge = rect_of(&h, "Куда смотрит рынок");
+    let news = rect_of(&h, "Новости и календарь");
+    let why = rect_of(&h, "Почему так");
+    let ott = rect_of(&h, "Траектория ОТТ");
+    let similar = rect_of(&h, "Похожие дни");
+    assert!(
+        card.bottom() < gauge.top(),
+        "the decision card stays on top"
+    );
+    assert!(news.left() > gauge.right(), "news right of the gauge");
+    assert!(
+        (news.top() - gauge.top()).abs() < 2.0,
+        "news level with the gauge"
+    );
+    assert!(
+        news.top() < why.top() && why.top() < ott.top(),
+        "news, args, trajectory"
+    );
+    assert!((why.left() - news.left()).abs() < 2.0 && (ott.left() - news.left()).abs() < 2.0);
+    assert!(
+        similar.left() < news.left() && similar.top() > gauge.top(),
+        "similar under the gauge"
+    );
+}
+
+#[test]
+fn narrow_window_stacks_the_review_in_one_column() {
+    let h = full_review(800.0, 4200.0);
+    let gauge = rect_of(&h, "Куда смотрит рынок");
+    let news = rect_of(&h, "Новости и календарь");
+    let why = rect_of(&h, "Почему так");
+    let ott = rect_of(&h, "Траектория ОТТ");
+    let similar = rect_of(&h, "Похожие дни");
+    for r in [news, why, ott, similar] {
+        assert!((r.left() - gauge.left()).abs() < 2.0, "one column");
+    }
+    assert!(gauge.top() < news.top() && news.top() < why.top());
+    assert!(why.top() < ott.top() && ott.top() < similar.top());
+}
+
+/// BIAS «Нет» says why, and says when the desk's scale shows a side
+/// (owner's decision of 10.12.2026).
+#[test]
+fn bias_none_says_why_and_that_the_scale_differs() {
+    let h = full_review_with(
+        1900.0,
+        2600.0,
+        serde_json::json!({"set": "Нет", "day": "Пн", "by": "skill", "alerts": "ok",
+            "why": "ES и NQ смотрят в разные стороны, без пары окно не торгую."}),
+    );
+    assert!(has(&h, "Почему «Нет»: ES и NQ смотрят в разные стороны"));
+    assert!(has(&h, "Шкала Desk показывает «вниз», в индикаторе «Нет»."));
+
+    let h = full_review_with(
+        1900.0,
+        2600.0,
+        serde_json::json!({"set": "Нет", "day": "Пн", "by": "skill", "alerts": "ok"}),
+    );
+    assert!(has(&h, "Почему «Нет», скилл не написал."));
+
+    let h = full_review(1900.0, 2600.0);
+    assert!(!has(&h, "Шкала Desk показывает"), "short and short agree");
+}
+
+/// The review on a wide and a narrow window, for the owner's eyes:
+/// `DESK_LAYOUT_PREVIEW=1 UPDATE_SNAPSHOTS=1 cargo test -p desk-ui layout_preview`.
+#[cfg(target_os = "linux")]
+#[test]
+fn layout_preview() {
+    if std::env::var_os("DESK_LAYOUT_PREVIEW").is_none() {
+        return;
+    }
+    let mut results = egui_kittest::SnapshotResults::new();
+    for (name, w, hgt) in [("wide", 1900.0, 2400.0), ("narrow", 800.0, 4200.0)] {
+        let mut h = full_review(w, hgt);
+        results.add(h.try_snapshot_options(format!("layout_{name}"), &snapshot_options()));
+    }
+}

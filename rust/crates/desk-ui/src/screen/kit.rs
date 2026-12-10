@@ -325,6 +325,44 @@ pub fn grid2_cells(ui: &mut Ui, mut cell: impl FnMut(&mut Ui, usize)) {
     }
 }
 
+/// Two columns of unequal width: the left one gets `left_frac` of the row
+/// (never less than `min_left`), the right one the rest. When the row is
+/// narrower than `min_left + min_right`, `cell(ui, 0, false)` and
+/// `cell(ui, 1, false)` draw one under the other. The last argument says
+/// whether the columns stand side by side, so a caller can move a card
+/// between them on a narrow window.
+pub fn split2(
+    ui: &mut Ui,
+    left_frac: f32,
+    min_left: f32,
+    min_right: f32,
+    mut cell: impl FnMut(&mut Ui, usize, bool),
+) {
+    let gap = space::S6;
+    let w = ui.available_width();
+    if w < min_left + min_right + gap {
+        cell(ui, 0, false);
+        cell(ui, 1, false);
+        return;
+    }
+    let left_w = ((w - gap) * left_frac).clamp(min_left, w - gap - min_right);
+    let right_w = w - gap - left_w;
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (i, cw) in [(0, left_w), (1, right_w)] {
+            ui.allocate_ui_with_layout(
+                egui::vec2(cw, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    ui.set_width(cw);
+                    ui.spacing_mut().item_spacing.y = space::S6;
+                    cell(ui, i, true);
+                },
+            );
+        }
+    });
+}
+
 /// A rounded bar from 0 to `frac` of the width (`.stat-track`).
 pub fn meter(ui: &mut Ui, p: &Palette, frac: f32, fill: Color32, mid_line: bool) -> Response {
     let (rect, resp) =

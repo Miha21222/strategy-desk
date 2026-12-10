@@ -7,7 +7,7 @@
 use desk_app::tasks::TaskId;
 use desk_app::{Command, Snapshot};
 use desk_core::ott::{Ott, OttIb, OttIndicator, OttOutcome, OttPlan};
-use desk_core::vault::Region;
+use desk_core::vault::{HumanSide, Region};
 use eframe::egui::{self, Ui};
 
 use super::kit::{self, bold, txt, CardKind, Tone};
@@ -25,6 +25,7 @@ pub fn card(
     ott: &Ott,
     tab: &mut usize,
     can_run: bool,
+    desk_side: Option<HumanSide>,
     tex: &mut ShotTextures,
     snap: &Snapshot,
     out: &mut Vec<Command>,
@@ -57,7 +58,7 @@ pub fn card(
             }
         }
         let plan = &ott.plans[*tab];
-        if plan_body(ui, p, plan, ott, tex, snap, out) {
+        if plan_body(ui, p, plan, ott, desk_side, tex, snap, out) {
             open = ott.shot_index(&plan.key);
         }
     });
@@ -85,11 +86,13 @@ fn run_now(ui: &mut Ui, p: &Palette, snap: &Snapshot, out: &mut Vec<Command>) {
 }
 
 /// One instrument. Returns whether its picture was clicked.
+#[allow(clippy::too_many_arguments)]
 fn plan_body(
     ui: &mut Ui,
     p: &Palette,
     plan: &OttPlan,
     ott: &Ott,
+    desk_side: Option<HumanSide>,
     tex: &mut ShotTextures,
     snap: &Snapshot,
     out: &mut Vec<Command>,
@@ -150,7 +153,7 @@ fn plan_body(
         });
     }
     if let Some(ind) = &plan.indicator {
-        indicator(ui, p, ind);
+        indicator(ui, p, ind, desk_side);
     }
     if let Some(o) = &plan.outcome {
         outcome(ui, p, o, &plan.path_verdict);
@@ -232,7 +235,27 @@ fn why(ui: &mut Ui, p: &Palette, plan: &OttPlan) {
     }
 }
 
-fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator) {
+/// The indicator's BIAS as a side; `None` when it says nothing.
+fn bias_side(set: &str) -> Option<HumanSide> {
+    match set {
+        "Лонг" => Some(HumanSide::Long),
+        "Шорт" => Some(HumanSide::Short),
+        "Нет" => Some(HumanSide::Neutral),
+        _ => None,
+    }
+}
+
+/// The indicator's BIAS and the desk's scale disagree («не торгую» and «не
+/// знаю» are both «Нет»).
+pub fn bias_differs(set: &str, desk: HumanSide) -> bool {
+    let norm = |s: HumanSide| match s {
+        HumanSide::NoTrade => HumanSide::Neutral,
+        s => s,
+    };
+    bias_side(set).is_some_and(|b| norm(b) != norm(desk))
+}
+
+fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<HumanSide>) {
     kit::sub(ui, p, t("desk.ott.indicator"));
     ui.horizontal_wrapped(|ui| {
         let set = if ind.set.is_empty() { "—" } else { &ind.set };
@@ -259,6 +282,45 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator) {
             ui.label(txt(by, text::SM, p.fg_muted));
         }
     });
+    // Owner's decision of 10.12.2026: «Нет» and a BIAS against the desk's
+    // scale say why, in one short phrase of the skill.
+    let differs = desk_side.filter(|d| bias_differs(&ind.set, *d));
+    if let Some(d) = differs {
+        kit::para(
+            ui,
+            txt(
+                tf(
+                    "desk.ott.biasDiffers",
+                    &[
+                        ("desk", &t(&crate::screen::region::human_side_key(d))),
+                        ("set", &ind.set),
+                    ],
+                ),
+                text::SM,
+                p.warn,
+            ),
+        );
+    }
+    let why = ind.why.trim();
+    if !why.is_empty() {
+        kit::para(
+            ui,
+            txt(
+                tf("desk.ott.biasWhy", &[("set", &ind.set), ("why", &why)]),
+                text::SM,
+                p.fg,
+            ),
+        );
+    } else if ind.set == "Нет" || differs.is_some() {
+        kit::para(
+            ui,
+            txt(
+                tf("desk.ott.biasNoWhy", &[("set", &ind.set)]),
+                text::SM,
+                p.fg_muted,
+            ),
+        );
+    }
     let (alerts, tone) = match ind.alerts.as_str() {
         "ok" => (t("desk.ott.alerts.ok"), Tone::Good),
         "pending" => (t("desk.ott.alerts.pending"), Tone::Warn),

@@ -220,32 +220,6 @@ pub fn show(
     }
 
     let split = scale.map(|s| split_factors(&s.factors));
-    kit::grid2(
-        ui,
-        |ui| {
-            if let (Some(s), Some(res)) = (scale, res) {
-                hero(ui, p, s, res, &cx.day.zones);
-            }
-        },
-        |ui| {
-            if let Some(i) = ott_card(ui, cx, st, tex, snap, out) {
-                action = RegionAction::OpenOttShot(i);
-            }
-        },
-    );
-    if let Some(sp) = split
-        .as_ref()
-        .filter(|s| !s.long.is_empty() || !s.short.is_empty())
-    {
-        why(ui, cx, sp, &mut st.factor);
-    }
-    // «Новости и календарь» and «Похожие дни»: side by side when both speak.
-    let mut open_note = false;
-    let news = |ui: &mut Ui, open_note: &mut bool| {
-        if news_cal_card(ui, p, snap_r) {
-            *open_note = true;
-        }
-    };
     let similar: &[desk_core::vault::SimilarDay] = snap_r.similar.as_ref().map_or(&[], |s| &s.days);
     // Today's voting factors, for «сегодняшние доводы в тот день».
     let voting: Vec<&str> = split
@@ -258,18 +232,38 @@ pub fn show(
                 .collect()
         })
         .unwrap_or_default();
-    match (has_news(snap_r), !similar.is_empty()) {
-        (true, true) => kit::grid2_cells(ui, |ui, i| {
-            if i == 0 {
-                news(ui, &mut open_note);
-            } else {
+    // Owner's layout of 10.12.2026: the gauge on the left; on the right
+    // «Новости и календарь» (compact), under it the arguments for long and
+    // short, under them «Траектория ОТТ». «Похожие дни» fill the left column
+    // under the gauge. A narrow window stacks it all in one column: gauge,
+    // news, arguments, trajectory, similar days.
+    let mut open_note = false;
+    kit::split2(ui, 0.4, 340.0, 440.0, |ui, i, side_by_side| {
+        if i == 0 {
+            if let (Some(s), Some(res)) = (scale, res) {
+                hero(ui, p, s, res, &cx.day.zones);
+            }
+            if side_by_side && !similar.is_empty() {
                 similar_card(ui, p, cx.day, cx.region, similar, &voting);
             }
-        }),
-        (true, false) => news(ui, &mut open_note),
-        (false, true) => similar_card(ui, p, cx.day, cx.region, similar, &voting),
-        (false, false) => {}
-    }
+            return;
+        }
+        if has_news(snap_r) && news_cal_card(ui, p, snap_r) {
+            open_note = true;
+        }
+        if let Some(sp) = split
+            .as_ref()
+            .filter(|s| !s.long.is_empty() || !s.short.is_empty())
+        {
+            why(ui, cx, sp, &mut st.factor);
+        }
+        if let Some(k) = ott_card(ui, cx, st, tex, snap, out) {
+            action = RegionAction::OpenOttShot(k);
+        }
+        if !side_by_side && !similar.is_empty() {
+            similar_card(ui, p, cx.day, cx.region, similar, &voting);
+        }
+    });
     if let (true, Some(n)) = (open_note, &snap_r.note) {
         action = RegionAction::OpenNote(n.clone());
     }
@@ -313,6 +307,13 @@ fn ott_card(
     out: &mut Vec<Command>,
 ) -> Option<usize> {
     let snap_r = cx.day.region(cx.region);
+    // The desk's side by the scale, to say when the indicator's BIAS differs.
+    let desk_side = snap_r.scale.as_deref().map(|s| {
+        zone_side(zone_of(
+            s.after.as_ref().unwrap_or(&s.result).needle(),
+            &cx.day.zones,
+        ))
+    });
     super::ott::card(
         ui,
         cx.p,
@@ -320,6 +321,7 @@ fn ott_card(
         &snap_r.ott,
         &mut st.ott_tab,
         is_today(cx) && !cx.busy,
+        desk_side,
         tex,
         snap,
         out,
@@ -1135,7 +1137,10 @@ fn signed_num(x: f64) -> String {
     }
 }
 
-/// «Новости и календарь», after «Что делать»: the agent's news verdict, the
+/// Calendar events shown before «ещё N событий».
+const NEWS_EVENTS_SHOWN: usize = 4;
+
+/// «Новости и календарь», right of the gauge since 10.12.2026: the agent's news verdict, the
 /// day's events by time with their importance, the headlines' tone; reasons,
 /// risks and sources folded. Returns `true` when «Открыть заметку» was pressed.
 fn news_cal_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) -> bool {
@@ -1173,7 +1178,7 @@ fn news_cal_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) -> bool {
                     )
                 });
                 if let Some(sum) = &v.summary {
-                    kit::para(ui, txt(sum, text::BASE, p.fg));
+                    kit::para(ui, txt(sum, text::MD, p.fg));
                 }
             }
             let events: Vec<_> = c
@@ -1181,24 +1186,51 @@ fn news_cal_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) -> bool {
                 .map(|cal| cal.events.iter().take(10).collect())
                 .unwrap_or_default();
             if !events.is_empty() {
+                // Compact (owner's request of 10.12.2026): the first events
+                // by time, the rest folded.
                 kit::sub(ui, p, t("macro.calendar"));
-                for e in &events {
+                let shown = events.len().min(NEWS_EVENTS_SHOWN);
+                let event = |ui: &mut Ui, e: &&desk_core::vault::CalendarEvent| {
                     ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = space::S3;
                         ui.label(
                             egui::RichText::new(e.time_eet.clone().unwrap_or_default())
                                 .monospace()
+                                .size(text::SM)
                                 .color(p.fg_muted),
                         );
                         ui.add(
                             egui::Label::new(txt(
                                 e.title.clone().unwrap_or_default(),
-                                text::MD,
+                                text::SM,
                                 p.fg,
                             ))
                             .wrap(),
                         );
                         if e.impact.as_deref() == Some("High") {
                             kit::chip(ui, p, t("macro.important"), Tone::Bad, text::XS);
+                        }
+                    });
+                };
+                ui.scope(|ui| {
+                    ui.spacing_mut().item_spacing.y = space::S1;
+                    for e in &events[..shown] {
+                        event(ui, e);
+                    }
+                });
+                if events.len() > shown {
+                    let rest = (events.len() - shown).to_string();
+                    CollapsingHeader::new(txt(
+                        tf("desk.moreEvents", &[("n", &rest)]),
+                        text::SM,
+                        p.fg_muted,
+                    ))
+                    .id_salt("news-more-events")
+                    .default_open(false)
+                    .show_unindented(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = space::S1;
+                        for e in &events[shown..] {
+                            event(ui, e);
                         }
                     });
                 }
