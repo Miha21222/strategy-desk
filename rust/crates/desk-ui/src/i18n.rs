@@ -185,6 +185,7 @@ pub(crate) static DESK: &[(&str, &str)] = &[
         "Заголовки: {n} · по делу {r} · тон {tone}",
     ),
     ("desk.newsMore", "Причины, риски, источники"),
+    ("desk.moreEvents", "Остальные события: {n}"),
     ("desk.similar.title", "Похожие дни"),
     ("desk.similar.matched", "совпало: {x}"),
     ("desk.similar.day", "день: {x}"),

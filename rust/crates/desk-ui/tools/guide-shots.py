@@ -19,7 +19,7 @@ OUT = HERE.parents[3] / "docs" / "rust" / "guide"
 CROPS = {
     "01-ask.png": ("screen_light_1026_eu_ask.png", (308, 8, 1272, 480)),
     "02-day.png": ("screen_light_0914_eu_similar.png", (308, 8, 1272, 1190)),
-    "03-why.png": ("screen_light_0914_eu_similar.png", (308, 1270, 1272, 1720)),
+    "03-why.png": ("screen_light_0914_eu_similar.png", (705, 1012, 1250, 1720)),
     "04-evening.png": ("screen_light_0914_review.png", (308, 8, 1272, 1320)),
     "05-chat.png": ("chat_light_stream.png", (8, 8, 1272, 600)),
     "06-settings.png": ("conn_light_settings.png", (308, 8, 1272, 1000)),
