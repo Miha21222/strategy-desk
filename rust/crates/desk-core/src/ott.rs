@@ -61,6 +61,9 @@ pub struct OttIndicator {
     pub by: String,
     pub confidence: String,
     pub confidence_why: String,
+    /// Why this BIAS: always with «Нет», and when it differs from the desk's
+    /// scale (owner's decision of 10.12.2026). Empty in older plans.
+    pub why: String,
     pub ban: String,
     /// ok | pending | fail.
     pub alerts: String,
@@ -223,6 +226,7 @@ fn indicator(m: &Map<String, Value>) -> OttIndicator {
         by: s(m, "by"),
         confidence: s(m, "confidence"),
         confidence_why: s(m, "confidence_why"),
+        why: s(m, "why"),
         ban: s(m, "ban"),
         alerts: s(m, "alerts"),
     }
@@ -357,7 +361,8 @@ mod tests {
                 {"thesis": "Отмена", "plan": "выше 7293", "why": "FVG-"},
                 {"plan": "без имени"}
             ],
-            "indicator": {"set": "Нет", "day": "Вт", "by": "skill", "alerts": "fail"},
+            "indicator": {"set": "Нет", "day": "Вт", "by": "skill", "alerts": "fail",
+                          "why": "ночь прошла ADR"},
             "review": {"verdict": "по плану", "window": {"outcome": "skip_ok", "r": null,
                        "potential_r": "0,8", "causes": [{"kind": "макро", "text": "ФРС"}, {"kind": "x"}]}},
             "unknown": 1
@@ -380,7 +385,11 @@ mod tests {
         assert_eq!(p.theses.len(), 3, "a line without a name is dropped");
         assert_eq!(p.poi().count(), 1);
         assert_eq!(p.thesis("отмена").unwrap().plan, "выше 7293");
-        assert_eq!(p.indicator.as_ref().unwrap().alerts, "fail");
+        let ind = p.indicator.as_ref().unwrap();
+        assert_eq!(
+            (ind.alerts.as_str(), ind.why.as_str()),
+            ("fail", "ночь прошла ADR")
+        );
         let o = p.outcome.as_ref().unwrap();
         assert_eq!(
             (o.outcome.as_str(), o.r, o.potential_r),

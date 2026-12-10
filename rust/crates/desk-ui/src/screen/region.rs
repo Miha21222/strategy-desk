@@ -307,6 +307,13 @@ fn ott_card(
     out: &mut Vec<Command>,
 ) -> Option<usize> {
     let snap_r = cx.day.region(cx.region);
+    // The desk's side by the scale, to say when the indicator's BIAS differs.
+    let desk_side = snap_r.scale.as_deref().map(|s| {
+        zone_side(zone_of(
+            s.after.as_ref().unwrap_or(&s.result).needle(),
+            &cx.day.zones,
+        ))
+    });
     super::ott::card(
         ui,
         cx.p,
@@ -314,6 +321,7 @@ fn ott_card(
         &snap_r.ott,
         &mut st.ott_tab,
         is_today(cx) && !cx.busy,
+        desk_side,
         tex,
         snap,
         out,

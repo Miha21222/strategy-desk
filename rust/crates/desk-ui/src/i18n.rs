@@ -105,6 +105,12 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.ott.lowConf", "Уверенность низкая"),
     ("desk.ott.lowConfWhy", "Уверенность низкая: {why}"),
     ("desk.ott.ban", "Запрет дня: {b}"),
+    ("desk.ott.biasWhy", "Почему «{set}»: {why}"),
+    ("desk.ott.biasNoWhy", "Почему «{set}», скилл не написал."),
+    (
+        "desk.ott.biasDiffers",
+        "Шкала Desk показывает «{desk}», в индикаторе «{set}».",
+    ),
     ("desk.ott.outcome", "Исход окна"),
     ("desk.ott.out.win", "сделка дошла до цели"),
     ("desk.ott.out.be", "безубыток"),

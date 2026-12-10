@@ -736,6 +736,18 @@ fn ott_card_shows_the_skill_plan() {
 /// card, the gauge, news and calendar, the arguments, the skill's trajectory
 /// and similar days, on a wide and a narrow window.
 fn full_review(width: f32, height: f32) -> Harness<'static, DeskApp> {
+    full_review_with(
+        width,
+        height,
+        serde_json::json!({"set": "Шорт", "day": "Пн", "by": "skill", "alerts": "ok"}),
+    )
+}
+
+fn full_review_with(
+    width: f32,
+    height: f32,
+    indicator: serde_json::Value,
+) -> Harness<'static, DeskApp> {
     let date = "2026-09-14";
     let raw = serde_json::json!({
         "date": date, "symbol": "FDAX1!", "run_at": "2026-09-14T09:34:00+03:00",
@@ -746,7 +758,7 @@ fn full_review(width: f32, height: f32) -> Harness<'static, DeskApp> {
             {"thesis": "POI-1 (Asia H)", "plan": "23410 · 10:15", "why": "снятие Asia H"},
             {"thesis": "Отмена", "plan": "выше 23480", "why": "FVG-"}
         ],
-        "indicator": {"set": "Short", "day": "Пн", "by": "skill", "alerts": "set"}
+        "indicator": indicator
     });
     let plan = desk_core::ott::normalize_plan(&raw, date, "FDAX").unwrap();
     let mut snap = demo_snapshot(d(date));
@@ -830,6 +842,30 @@ fn narrow_window_stacks_the_review_in_one_column() {
     }
     assert!(gauge.top() < news.top() && news.top() < why.top());
     assert!(why.top() < ott.top() && ott.top() < similar.top());
+}
+
+/// BIAS «Нет» says why, and says when the desk's scale shows a side
+/// (owner's decision of 10.12.2026).
+#[test]
+fn bias_none_says_why_and_that_the_scale_differs() {
+    let h = full_review_with(
+        1900.0,
+        2600.0,
+        serde_json::json!({"set": "Нет", "day": "Пн", "by": "skill", "alerts": "ok",
+            "why": "ES и NQ смотрят в разные стороны, без пары окно не торгую."}),
+    );
+    assert!(has(&h, "Почему «Нет»: ES и NQ смотрят в разные стороны"));
+    assert!(has(&h, "Шкала Desk показывает «вниз», в индикаторе «Нет»."));
+
+    let h = full_review_with(
+        1900.0,
+        2600.0,
+        serde_json::json!({"set": "Нет", "day": "Пн", "by": "skill", "alerts": "ok"}),
+    );
+    assert!(has(&h, "Почему «Нет», скилл не написал."));
+
+    let h = full_review(1900.0, 2600.0);
+    assert!(!has(&h, "Шкала Desk показывает"), "short and short agree");
 }
 
 /// The review on a wide and a narrow window, for the owner's eyes:
