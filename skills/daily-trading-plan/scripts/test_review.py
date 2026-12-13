@@ -71,4 +71,7 @@ big = dict(plan, adr=50, peak=80)
 assert m.build_fact(big, bars_from(t0, rows))["range"]["zone"] == "сверх пика 5 сессий"
 mid = dict(plan, adr=80, peak=100)
 assert m.build_fact(mid, bars_from(t0, rows))["range"]["zone"] == "запас до пика"
+# the rewound frame: the window fits to the right of the last candle, every plan and fact price is inside
+fr = m.replay_frame(800, [[t0 - i * H, 1010, 990] for i in range(30)], [950, 1040], 8)
+assert fr["ro"] == 11 and 800 / (30 + 13) - 0.01 <= fr["bs"] <= 800 / (30 + 13) + 0.01 and fr["lo"] < 950 and fr["hi"] > 1040, fr
 print("all review checks passed")

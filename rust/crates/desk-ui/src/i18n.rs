@@ -141,6 +141,7 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.tab.help", "Справка"),
     ("desk.help.title", "Справка"),
     ("desk.help.toc", "Содержание"),
+    ("desk.toTop", "Наверх"),
     (
         "desk.help.intro",
         "Что показывает каждый блок, как его читать и зачем он нужен",

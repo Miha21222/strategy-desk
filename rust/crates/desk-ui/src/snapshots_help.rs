@@ -315,6 +315,23 @@ fn help_snapshots() {
     h.run();
     h.run();
     results.add(h.try_snapshot_options("help_light_long", &snapshot_options()));
+    // Scrolled to a section from the contents: the section is lit there and
+    // «Наверх» is in the corner (owner, 13.12.2026 19:38).
+    let mut h = screen_sized(Theme::Dark, TODAY, "2026-10-26", Some(WindowId::Eu), 1000.0);
+    h.state_mut().help_mut().sync = true;
+    h.state_mut().chat_mut().page = Page::Help;
+    h.run();
+    h.state_mut().help_mut().jump = Some(8);
+    h.run();
+    h.run();
+    let lit = h.state_mut().help_mut().current;
+    assert_eq!(lit, 8, "the contents follow the scroll");
+    h.get_by_label("↑");
+    results.add(h.try_snapshot_options("help_dark_scrolled", &snapshot_options()));
+    h.get_by_label("↑").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("↑").is_none(), "back at the top");
 }
 
 /// The update block alone, in every state and both themes.

@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use crate::fonts;
+use crate::i18n::t;
 use crate::theme::{radius, space, text, Palette};
 
 /// Text at a size and colour.
@@ -433,4 +434,49 @@ pub fn meter(ui: &mut Ui, p: &Palette, frac: f32, fill: Color32, mid_line: bool)
         );
     }
     resp
+}
+
+/// A page's scroll area. It goes with [`to_top`]: a press on «Наверх» is
+/// remembered under `salt` and the next frame starts from the top (egui keeps
+/// the offset to itself, so the button cannot set it directly).
+pub fn page_scroll(ui: &Ui, salt: &'static str) -> egui::ScrollArea {
+    let area = egui::ScrollArea::vertical()
+        .id_salt(salt)
+        .auto_shrink(false);
+    let asked = ui.data_mut(|d| d.remove_temp::<bool>(to_top_id(salt)));
+    if asked == Some(true) {
+        area.vertical_scroll_offset(0.0)
+    } else {
+        area
+    }
+}
+
+fn to_top_id(salt: &'static str) -> egui::Id {
+    egui::Id::NULL.with(("desk-to-top", salt))
+}
+
+/// «Наверх»: a round button in the corner of a scrolled page once it is a
+/// screen or so down (owner, 13.12.2026 19:38). Call it right after the
+/// [`page_scroll`] area of the same `salt`, with what `show` returned.
+pub fn to_top<R>(
+    ui: &mut Ui,
+    p: &Palette,
+    salt: &'static str,
+    out: &egui::scroll_area::ScrollAreaOutput<R>,
+) {
+    const FROM: f32 = 600.0;
+    const SIDE: f32 = 38.0;
+    if out.state.clamped_offset().y < FROM {
+        return;
+    }
+    let corner = out.inner_rect.right_bottom() - egui::vec2(SIDE + space::S12, SIDE + space::S8);
+    let rect = egui::Rect::from_min_size(corner, egui::vec2(SIDE, SIDE));
+    let b = egui::Button::new(bold("↑", text::LG, p.fg))
+        .fill(p.bg_elev)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same((SIDE / 2.0) as u8));
+    if ui.put(rect, b).on_hover_text(t("desk.toTop")).clicked() {
+        ui.data_mut(|d| d.insert_temp(to_top_id(salt), true));
+        ui.ctx().request_repaint();
+    }
 }

@@ -6,6 +6,12 @@ usage (tradingview-mcp venv python; works in the agent's own tab, on the chart o
            when it is >= thr x ADR) + plan-vs-fact metrics. Nothing is drawn.
   tv_review.py draw fact.json
         -> draws that path as ONE blue solid line, 2 px, arrow at the end; prints its id.
+  tv_review.py shot fact.json out.png [--past 30]
+        -> the plan-and-fact picture without the mess of candles under the lines (owner, 13.12.2026 19:38): Bar Replay
+           rewinds the chart to the start of the plan window (the moment the plan was made), the frame is set so that the
+           window fits to the right of the last candle, the pane is shot, then Replay is ALWAYS stopped (also on an
+           error). Drawings stay visible in Replay, candles after the plan do not. When Replay is not available the
+           shot is taken as before and the output says "replay": "unavailable". Run tv_frame.py restore afterwards.
 plan.json (the `plan` field of the board document):
   {"symbol": "EUREX:FDAX1!", "adr": 256, "peak": 423,
    "points": [{"time": unix_utc, "price": 26150, "name": "start"},
@@ -53,6 +59,46 @@ DRAW_JS = """
   resolve(JSON.stringify({ids: []}));
 }))
 """
+
+
+REPLAY_JS = """
+(new Promise(async (resolve) => {
+  const p = __PAYLOAD__; const A = window.TradingViewApi; const rp = A && A._replayApi;
+  if (!rp) return resolve(JSON.stringify({no_api: true}));
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  const u = (v) => (v && typeof v === 'object' && typeof v.value === 'function') ? v.value() : v;
+  const call = (name) => { try { return u(rp[name]()); } catch (e) { return null; } };
+  try {
+    if (p.action === 'stop') {
+      const was = !!call('isReplayStarted');
+      if (was) { await rp.stopReplay(); await sleep(600); }
+      try { rp.hideReplayToolbar(); } catch (e) {}
+      if (p.active != null) { try { A.setActiveChart(p.active); } catch (e) {} }
+      return resolve(JSON.stringify({ok: true, stopped: was, started: !!call('isReplayStarted')}));
+    }
+    let active = null; try { active = A.activeChartIndex(); } catch (e) {}
+    try { if (active !== p.chart) A.setActiveChart(p.chart); } catch (e) {}
+    await sleep(300);
+    if (!call('isReplayAvailable')) return resolve(JSON.stringify({unavailable: 'replay is not available for this symbol or timeframe', active}));
+    await rp.selectDate(p.time_ms);
+    let started = false, cd = null;
+    for (let i = 0; i < 40; i++) { started = !!call('isReplayStarted'); cd = call('currentDate'); if (started && cd != null) break; await sleep(250); }
+    if (!started || cd == null) { try { await rp.stopReplay(); } catch (e) {} return resolve(JSON.stringify({unavailable: 'replay did not start', active})); }
+    await sleep(1200);
+    resolve(JSON.stringify({ok: true, current_date: cd, active}));
+  } catch (e) { resolve(JSON.stringify({unavailable: String(e)})); }
+}))
+"""
+
+
+def replay_frame(pane_w, bars, prices, hours, pad=0.08):
+    """Frame of the rewound chart: `bars` [[t, high, low]] are the candles left on screen, `prices` the plan and fact
+    prices, `hours` the length of the plan window in H1 bars (the empty room to the right of the last candle)."""
+    future = int(hours) + 3
+    bs = max(2.0, pane_w / (len(bars) + future + 2))
+    lo = min([b[2] for b in bars] + list(prices)); hi = max([b[1] for b in bars] + list(prices))
+    span = (hi - lo) or 1.0
+    return {"bs": round(bs, 2), "ro": future, "lo": lo - pad * span, "hi": hi + pad * span}
 
 
 def session_close(symbol, t):
@@ -213,7 +259,7 @@ def build_fact(plan, bars, thr_frac=0.25, until=None):
 
 def main():
     args = sys.argv[1:]
-    if not args or args[0] not in ("fact", "draw"):
+    if not args or args[0] not in ("fact", "draw", "shot"):
         raise SystemExit(__doc__)
     import tv_tab
     if args[0] == "fact":
@@ -235,6 +281,28 @@ def main():
             json.dump(out, open(args[args.index("--out") + 1], "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         print(json.dumps(out, ensure_ascii=False, indent=1)); return
     fact = json.load(open(args[1], encoding="utf-8"))
+    if args[0] == "shot":
+        import tv_frame
+        out_png = args[2]
+        past = int(args[args.index("--past") + 1]) if "--past" in args else 30
+        t0, t1 = fact["window"]
+        prices = [p["price"] for p in fact["fact_points"]] + [r["price"] for r in fact.get("poi", [])]
+        run = lambda page, payload: json.loads(page.eval(REPLAY_JS.replace("__PAYLOAD__", json.dumps(payload)), await_promise=True))
+        with tv_tab.open_chart(tv_tab.sym_arg(args, fact.get("symbol"))) as (page, ch, info):
+            st = run(page, {"action": "start", "chart": info["chart"], "time_ms": int(t0) * 1000})
+            res = {"replay": "on" if st.get("ok") else "unavailable", "why": st.get("unavailable") or ("no replay api" if st.get("no_api") else None)}
+            try:
+                g = json.loads(page.eval(tv_frame.BARS_JS % (ch, past)))
+                bars = [b for b in g["bars"] if b[0] <= t0] if st.get("ok") else g["bars"]
+                if st.get("ok") and bars:
+                    fr = replay_frame(g["w"], bars, prices, (t1 - t0) / 3600)
+                    page.eval(tv_frame.APPLY_JS % (ch, fr["bs"], fr["ro"], fr["lo"], fr["hi"]), await_promise=True)
+                    res["frame"] = fr
+                res["shot"] = tv_tab.shot(page, out_png, chart=info["chart"])
+            finally:
+                if not st.get("no_api"):
+                    res["stop"] = run(page, {"action": "stop", "active": st.get("active")})
+        print(json.dumps(res, ensure_ascii=False)); return
     ovr = {"lineColor": BLUE, "lineWidth": 2, "lineStyle": 0, "leftEnd": 0, "rightEnd": 1}
     with tv_tab.open_chart(tv_tab.sym_arg(args, fact.get("symbol"))) as (page, ch, info):
         print(page.eval(DRAW_JS.replace("__POINTS__", json.dumps(fact["fact_points"])).replace("__OVR__", json.dumps(ovr)).replace("__CHART__", ch),

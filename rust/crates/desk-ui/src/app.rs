@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDate;
 use desk_app::{AppHandle, Command, Snapshot};
-use eframe::egui::{self, Frame, Margin, ScrollArea, ThemePreference, Ui};
+use eframe::egui::{self, Frame, Margin, ThemePreference, Ui};
 
 use crate::chat::{self, view as chat_view, AutoChat, ChatAction, ChatUi, ChatsView, Page};
 use crate::cli::WindowOpts;
@@ -627,27 +627,21 @@ impl DeskApp {
                         return;
                     }
                     Page::Help => {
-                        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                            centred(ui, SETTINGS_MAX_WIDTH, |ui| {
-                                ui.spacing_mut().item_spacing.y = space::S6;
-                                let ev = crate::help::page(ui, &p, &mut self.help);
-                                match ev {
-                                    Some(crate::help::HelpEvent::OpenWizard) => {
-                                        self.cui.wizard.step = 0;
-                                        self.chat.page = Page::Wizard;
-                                    }
-                                    Some(crate::help::HelpEvent::Report) => {
-                                        self.report_ui.open("help", None)
-                                    }
-                                    None => {}
-                                }
-                                ui.add_space(40.0);
-                            })
-                        });
+                        let ev = crate::help::page(ui, &p, &mut self.help);
+                        match ev {
+                            Some(crate::help::HelpEvent::OpenWizard) => {
+                                self.cui.wizard.step = 0;
+                                self.chat.page = Page::Wizard;
+                            }
+                            Some(crate::help::HelpEvent::Report) => {
+                                self.report_ui.open("help", None)
+                            }
+                            None => {}
+                        }
                         return;
                     }
                     Page::Settings | Page::Wizard => {
-                        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                        let scrolled = screen::kit::page_scroll(ui, "settings").show(ui, |ui| {
                             centred(ui, SETTINGS_MAX_WIDTH, |ui| {
                                 ui.spacing_mut().item_spacing.y = space::S6;
                                 if page == Page::Settings {
@@ -701,10 +695,11 @@ impl DeskApp {
                                 ui.add_space(40.0);
                             })
                         });
+                        screen::kit::to_top(ui, &p, "settings", &scrolled);
                         return;
                     }
                 }
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let scrolled = screen::kit::page_scroll(ui, "day").show(ui, |ui| {
                     centred(ui, MAIN_MAX_WIDTH, |ui| {
                         ui.spacing_mut().item_spacing.y = space::S6;
                         events = screen::show(
@@ -722,6 +717,7 @@ impl DeskApp {
                         ui.add_space(40.0);
                     });
                 });
+                screen::kit::to_top(ui, &p, "day", &scrolled);
             });
         self.send(out);
         for e in events {
@@ -1346,7 +1342,10 @@ fn pointing_hand(ctx: &egui::Context) {
                 .is_some_and(|w| w.enabled && w.sense.senses_click() && !w.sense.senses_drag())
         })
     });
-    if over && ctx.output(|o| o.cursor_icon) == egui::CursorIcon::Default {
+    // A clickable label still lets its text be selected, so egui shows the
+    // text cursor over it (owner, 13.12.2026 19:38: «курсор становится чертой»).
+    let icon = ctx.output(|o| o.cursor_icon);
+    if over && matches!(icon, egui::CursorIcon::Default | egui::CursorIcon::Text) {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 }
