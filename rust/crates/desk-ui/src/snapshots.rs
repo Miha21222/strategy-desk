@@ -800,48 +800,72 @@ fn rect_of(h: &Harness<'_, DeskApp>, s: &str) -> egui::Rect {
     h.get_by_label(s).rect()
 }
 
+/// Owner's layout of 13.12.2026 on a wide window.
 #[test]
-fn news_args_and_trajectory_stand_right_of_the_gauge() {
+fn wide_review_pairs_the_bars_and_stacks_the_blocks() {
     let h = full_review(1900.0, 2600.0);
+    // «Обзор готов» | «Твой взгляд», «Сегодня помни» | «Что изменилось».
+    let (done, said) = (rect_of(&h, "Обзор готов"), rect_of(&h, "Твой взгляд:"));
+    assert!((done.center().y - said.center().y).abs() < 12.0 && said.left() > done.right());
+    let (rem, drift) = (rect_of(&h, "Сегодня помни"), rect_of(&h, "Что изменилось"));
+    assert!((rem.top() - drift.top()).abs() < 2.0 && drift.left() > rem.right());
+    // One block: the gauge on the left, the arguments on the right.
     let card = rect_of(&h, "Решение на окно");
     let gauge = rect_of(&h, "Куда смотрит рынок");
-    let news = rect_of(&h, "Новости и календарь");
+    let head = rect_of(&h, "Всё указывает вниз. Ищем шорт.");
     let why = rect_of(&h, "Почему так");
-    let ott = rect_of(&h, "Траектория ОТТ");
-    let similar = rect_of(&h, "Похожие дни");
     assert!(
         card.bottom() < gauge.top(),
         "the decision card stays on top"
     );
-    assert!(news.left() > gauge.right(), "news right of the gauge");
+    assert!(why.left() > head.right(), "arguments right of the gauge");
     assert!(
-        (news.top() - gauge.top()).abs() < 2.0,
-        "news level with the gauge"
+        why.top() > gauge.bottom() && why.top() < head.top(),
+        "in the same block"
     );
-    assert!(
-        news.top() < why.top() && why.top() < ott.top(),
-        "news, args, trajectory"
-    );
-    assert!((why.left() - news.left()).abs() < 2.0 && (ott.left() - news.left()).abs() < 2.0);
-    assert!(
-        similar.left() < news.left() && similar.top() > gauge.top(),
-        "similar under the gauge"
-    );
+    // Then news, the trajectory and similar days, each over the whole width.
+    let news = rect_of(&h, "Новости и календарь");
+    let ott = rect_of(&h, "Траектория ОТТ");
+    let similar = rect_of(&h, "Похожие дни");
+    assert!(head.bottom() < news.top() && news.top() < ott.top() && ott.top() < similar.top());
+    for r in [news, ott, similar] {
+        assert!((r.left() - gauge.left()).abs() < 2.0, "whole width");
+    }
 }
 
 #[test]
 fn narrow_window_stacks_the_review_in_one_column() {
-    let h = full_review(800.0, 4200.0);
+    let h = full_review(800.0, 4600.0);
+    let (done, said) = (rect_of(&h, "Обзор готов"), rect_of(&h, "Твой взгляд:"));
+    assert!(said.top() > done.bottom());
+    let (rem, drift) = (rect_of(&h, "Сегодня помни"), rect_of(&h, "Что изменилось"));
+    assert!(drift.top() > rem.bottom());
     let gauge = rect_of(&h, "Куда смотрит рынок");
-    let news = rect_of(&h, "Новости и календарь");
+    let head = rect_of(&h, "Всё указывает вниз. Ищем шорт.");
     let why = rect_of(&h, "Почему так");
+    let news = rect_of(&h, "Новости и календарь");
     let ott = rect_of(&h, "Траектория ОТТ");
     let similar = rect_of(&h, "Похожие дни");
-    for r in [news, why, ott, similar] {
+    assert!(why.top() > head.bottom(), "arguments under the gauge");
+    assert!(why.top() < news.top() && news.top() < ott.top() && ott.top() < similar.top());
+    for r in [news, ott, similar] {
         assert!((r.left() - gauge.left()).abs() < 2.0, "one column");
     }
-    assert!(gauge.top() < news.top() && news.top() < why.top());
-    assert!(why.top() < ott.top() && ott.top() < similar.top());
+}
+
+/// A weekend asks nothing and promises no review.
+#[test]
+fn a_weekend_has_no_question() {
+    let mut h = screen(
+        Theme::Light,
+        "2026-10-25T10:00",
+        "2026-10-25",
+        Some(WindowId::Eu),
+    );
+    h.run();
+    assert!(has(&h, "Выходной: торгов нет."));
+    assert!(has(&h, "Выходной: окон сегодня нет, обзор сам не придёт."));
+    assert!(!has(&h, "куда пойдёт"));
 }
 
 /// BIAS «Нет» says why, and says when the desk's scale shows a side
@@ -877,7 +901,7 @@ fn layout_preview() {
         return;
     }
     let mut results = egui_kittest::SnapshotResults::new();
-    for (name, w, hgt) in [("wide", 1900.0, 2400.0), ("narrow", 800.0, 4200.0)] {
+    for (name, w, hgt) in [("wide", 1900.0, 2600.0), ("narrow", 800.0, 4600.0)] {
         let mut h = full_review(w, hgt);
         results.add(h.try_snapshot_options(format!("layout_{name}"), &snapshot_options()));
     }

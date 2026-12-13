@@ -74,6 +74,28 @@ pub struct RegionCtx<'a> {
     pub vis: desk_core::windows::Visibility,
     /// Chat buttons off: a turn is running, or this is the demo vault.
     pub busy: bool,
+    /// «Твой взгляд» is already on screen, next to «Обзор готов».
+    pub said_drawn: bool,
+}
+
+/// The window shows the owner's read above its review.
+pub fn shows_said(day: &Day, region: Region, vis: desk_core::windows::Visibility) -> bool {
+    region_layout(vis, day.region(region).human.is_some())
+        == RegionLayout::Review {
+            top: ReviewTop::Said,
+        }
+}
+
+/// «Твой взгляд» of a window against its scale.
+pub fn said(ui: &mut Ui, p: &Palette, day: &Day, region: Region) {
+    let snap_r = day.region(region);
+    let zone = snap_r
+        .scale
+        .as_deref()
+        .map(|s| zone_of(s.after.as_ref().unwrap_or(&s.result).needle(), &day.zones));
+    if let Some(h) = snap_r.human.as_ref() {
+        human_said(ui, p, h, zone);
+    }
 }
 
 pub const HUMAN_SIDES: [HumanSide; 4] = [
@@ -165,6 +187,11 @@ pub fn show(
 
     match region_layout(cx.vis, human.is_some()) {
         RegionLayout::NoData { ask } => {
+            // A weekend has no window to have a view on.
+            if !desk_core::schedule::is_trading_day(cx.date) {
+                no_data(ui, p, t("desk.weekendNoData"));
+                return action;
+            }
             if ask {
                 if let Some(s) = human_read_ask(ui, p, cx.region, cx.date, false) {
                     match s {
@@ -202,7 +229,7 @@ pub fn show(
                 }
             }
             ReviewTop::Said => {
-                if let Some(h) = human {
+                if let (Some(h), false) = (human, cx.said_drawn) {
                     human_said(ui, p, h, scale_zone);
                 }
             }
@@ -210,9 +237,25 @@ pub fn show(
         },
     }
 
-    // Note 23 §2: the memory first — what to keep in mind today, and what changed.
-    super::memory::remember(ui, p, snap_r.remember.as_ref());
-    super::memory::drift(ui, p, snap_r.drift.as_ref());
+    // Note 23 §2: the memory first — what to keep in mind today, and what
+    // changed; side by side when both speak (owner's layout of 13.12.2026).
+    let has_remember = snap_r
+        .remember
+        .as_ref()
+        .is_some_and(|r| !r.items.is_empty());
+    let has_drift = snap_r.drift.as_ref().is_some_and(|d| !d.signals.is_empty());
+    if has_remember && has_drift {
+        kit::grid2_cells(ui, |ui, i| {
+            if i == 0 {
+                super::memory::remember(ui, p, snap_r.remember.as_ref());
+            } else {
+                super::memory::drift(ui, p, snap_r.drift.as_ref());
+            }
+        });
+    } else {
+        super::memory::remember(ui, p, snap_r.remember.as_ref());
+        super::memory::drift(ui, p, snap_r.drift.as_ref());
+    }
     // The trader's decision first (owner's decision of 09.12.2026): where,
     // how, plan B and the cancel line, before the gauge and the background.
     if let Some(c) = snap_r.verdict.as_deref().and_then(|v| v.card.as_ref()) {
@@ -232,38 +275,42 @@ pub fn show(
                 .collect()
         })
         .unwrap_or_default();
-    // Owner's layout of 10.12.2026: the gauge on the left; on the right
-    // «Новости и календарь» (compact), under it the arguments for long and
-    // short, under them «Траектория ОТТ». «Похожие дни» fill the left column
-    // under the gauge. A narrow window stacks it all in one column: gauge,
-    // news, arguments, trajectory, similar days.
+    // Owner's layout of 13.12.2026: one block over the whole width, the gauge
+    // on the left and the arguments on the right; under it «Новости и
+    // календарь», then «Траектория ОТТ», then «Похожие дни», each over the
+    // whole width. A narrow window puts the arguments under the gauge.
+    let args = split
+        .as_ref()
+        .filter(|s| !s.long.is_empty() || !s.short.is_empty());
+    if let (Some(s), Some(res)) = (scale, res) {
+        kit::card(
+            ui,
+            p,
+            Some(t("macro.whereTitle")),
+            CardKind::Plain,
+            |ui| match args {
+                Some(sp) => kit::split2(ui, 0.36, 320.0, 420.0, |ui, i, _| {
+                    if i == 0 {
+                        hero_body(ui, p, s, res, &cx.day.zones);
+                    } else {
+                        ui.label(bold(t("macro.whyTitle"), text::BASE, p.fg));
+                        why_body(ui, cx, sp, &mut st.factor);
+                    }
+                }),
+                None => hero_body(ui, p, s, res, &cx.day.zones),
+            },
+        );
+    }
     let mut open_note = false;
-    kit::split2(ui, 0.4, 340.0, 440.0, |ui, i, side_by_side| {
-        if i == 0 {
-            if let (Some(s), Some(res)) = (scale, res) {
-                hero(ui, p, s, res, &cx.day.zones);
-            }
-            if side_by_side && !similar.is_empty() {
-                similar_card(ui, p, cx.day, cx.region, similar, &voting);
-            }
-            return;
-        }
-        if has_news(snap_r) && news_cal_card(ui, p, snap_r) {
-            open_note = true;
-        }
-        if let Some(sp) = split
-            .as_ref()
-            .filter(|s| !s.long.is_empty() || !s.short.is_empty())
-        {
-            why(ui, cx, sp, &mut st.factor);
-        }
-        if let Some(k) = ott_card(ui, cx, st, tex, snap, out) {
-            action = RegionAction::OpenOttShot(k);
-        }
-        if !side_by_side && !similar.is_empty() {
-            similar_card(ui, p, cx.day, cx.region, similar, &voting);
-        }
-    });
+    if has_news(snap_r) && news_cal_card(ui, p, snap_r) {
+        open_note = true;
+    }
+    if let Some(k) = ott_card(ui, cx, st, tex, snap, out) {
+        action = RegionAction::OpenOttShot(k);
+    }
+    if !similar.is_empty() {
+        similar_card(ui, p, cx.day, cx.region, similar, &voting);
+    }
     if let (true, Some(n)) = (open_note, &snap_r.note) {
         action = RegionAction::OpenNote(n.clone());
     }
@@ -471,8 +518,9 @@ pub fn human_said(ui: &mut Ui, p: &Palette, h: &HumanRead, scale: Option<ZoneKey
 
 // ---------------------------------------------------------------- the main cards
 
-fn hero(ui: &mut Ui, p: &Palette, s: &ScaleFile, res: &ScaleResult, zones: &Zones) {
-    kit::card(ui, p, Some(t("macro.whereTitle")), CardKind::Plain, |ui| {
+/// The gauge, its headline, the long / unclear / short bar and the light.
+fn hero_body(ui: &mut Ui, p: &Palette, s: &ScaleFile, res: &ScaleResult, zones: &Zones) {
+    {
         let before = s.after.as_ref().map(|_| s.result.needle() as f32);
         Gauge::new(res.needle() as f32, zones.clone())
             .before(before)
@@ -493,7 +541,7 @@ fn hero(ui: &mut Ui, p: &Palette, s: &ScaleFile, res: &ScaleResult, zones: &Zone
                 kit::para(ui, txt(why, text::SM, p.fg_muted));
             }
         });
-    });
+    }
 }
 
 /// «Решение на окно»: the verdict's `card`, one labelled line each. Silent
@@ -610,9 +658,10 @@ fn factor_name(f: &ScaleFactor) -> &str {
 /// observation (`why`) — the thesis; the factor's name is a small topic tag
 /// under it, with its hit rate. Factors that are silent today close the card
 /// in one folded line: never hidden (owner rule), never in the way.
-fn why(ui: &mut Ui, cx: &RegionCtx<'_>, sp: &FactorSplit<'_>, open: &mut Option<String>) {
+/// The arguments for long and for short, the silent factors and the hint.
+fn why_body(ui: &mut Ui, cx: &RegionCtx<'_>, sp: &FactorSplit<'_>, open: &mut Option<String>) {
     let p = cx.p;
-    kit::card(ui, p, Some(t("macro.whyTitle")), CardKind::Plain, |ui| {
+    {
         kit::columns_or_stack(ui, 2, 300.0, |i, ui| {
             if i == 0 {
                 why_column(ui, cx, true, &sp.long, open);
@@ -633,7 +682,7 @@ fn why(ui: &mut Ui, cx: &RegionCtx<'_>, sp: &FactorSplit<'_>, open: &mut Option<
             });
         }
         kit::para(ui, txt(t("macro.whyHint"), text::SM, p.fg_muted));
-    });
+    }
 }
 
 /// The hit-rate badge: green from 60 %, red under 45 %, as the stats card.
