@@ -271,8 +271,9 @@ fn peek_opens_the_review_and_marks_the_answer() {
         assert!(has(&h, s), "missing after peek: {s}");
     }
     assert!(!has(&h, "Показать обзор без ответа"));
-    // US has no drift signals: no empty «Что изменилось» frame.
-    assert!(!has(&h, "Что изменилось"));
+    // US has no drift signals: «Что изменилось» keeps its half of the pair
+    // and says so (owner's layout of 13.12.2026).
+    assert!(has(&h, "С прошлого обзора ничего не изменилось."));
     // The evening tile stays hidden while Europe is unanswered.
     assert!(has(&h, "после твоего взгляда"));
     h.get_by_label("вниз").click();

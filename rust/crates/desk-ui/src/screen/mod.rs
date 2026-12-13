@@ -238,7 +238,9 @@ pub fn show(
     // Owner's layout of 13.12.2026: «Обзор готов» and «Твой взгляд» share one
     // line when the owner's read is on screen and there is room.
     let said_region = window_region(active).filter(|r| {
-        day.is_some_and(|d| region::shows_said(d, *r, visibility(active, d, clock_now, st.peek)))
+        day.is_some_and(|d| {
+            region::shows_said_slot(d, *r, visibility(active, d, clock_now, st.peek))
+        })
     });
     let mut said_drawn = false;
     let mut chat = Some(chat);

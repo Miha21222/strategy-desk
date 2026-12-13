@@ -86,7 +86,19 @@ pub fn shows_said(day: &Day, region: Region, vis: desk_core::windows::Visibility
         }
 }
 
-/// «Твой взгляд» of a window against its scale.
+/// The window's review is on screen with no question above it: «Твой взгляд»
+/// has a place next to «Обзор готов» even when the owner gave no read.
+pub fn shows_said_slot(day: &Day, region: Region, vis: desk_core::windows::Visibility) -> bool {
+    matches!(
+        region_layout(vis, day.region(region).human.is_some()),
+        RegionLayout::Review {
+            top: ReviewTop::Said | ReviewTop::Nothing
+        }
+    )
+}
+
+/// «Твой взгляд» of a window against its scale; a plain line when the owner
+/// gave no read (owner's layout of 13.12.2026: the pair stays a pair).
 pub fn said(ui: &mut Ui, p: &Palette, day: &Day, region: Region) {
     let snap_r = day.region(region);
     let zone = snap_r
@@ -95,6 +107,14 @@ pub fn said(ui: &mut Ui, p: &Palette, day: &Day, region: Region) {
         .map(|s| zone_of(s.after.as_ref().unwrap_or(&s.result).needle(), &day.zones));
     if let Some(h) = snap_r.human.as_ref() {
         human_said(ui, p, h, zone);
+    } else {
+        kit::card(ui, p, None, CardKind::Plain, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S3;
+                ui.label(txt(t("macro.yourReadWas"), text::BASE, p.fg));
+                ui.label(txt(t("desk.noRead"), text::BASE, p.fg_muted));
+            });
+        });
     }
 }
 
@@ -244,12 +264,18 @@ pub fn show(
         .as_ref()
         .is_some_and(|r| !r.items.is_empty());
     let has_drift = snap_r.drift.as_ref().is_some_and(|d| !d.signals.is_empty());
-    if has_remember && has_drift {
+    if has_remember {
+        // The pair stays a pair (owner, 13.12.2026): with nothing changed
+        // «Что изменилось» says so instead of giving its half away.
         kit::grid2_cells(ui, |ui, i| {
             if i == 0 {
                 super::memory::remember(ui, p, snap_r.remember.as_ref());
-            } else {
+            } else if has_drift {
                 super::memory::drift(ui, p, snap_r.drift.as_ref());
+            } else {
+                kit::card(ui, p, Some(t("macro.driftTitle")), CardKind::Memo, |ui| {
+                    kit::para(ui, txt(t("desk.noDrift"), text::BASE, p.fg_muted));
+                });
             }
         });
     } else {

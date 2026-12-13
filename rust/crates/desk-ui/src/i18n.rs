@@ -181,6 +181,8 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("chat.error.api", "Claude ответил ошибкой: {detail}"),
     ("chat.notice.stopped", "Остановлено."),
     ("desk.silent", "молчат:"),
+    ("desk.noRead", "ответа на это окно не было"),
+    ("desk.noDrift", "С прошлого обзора ничего не изменилось."),
     ("desk.hitShort", "{h} из {n}"),
     (
         "desk.hitTip",
