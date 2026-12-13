@@ -356,7 +356,7 @@ mod tests {
             "за Long 55 %, неясно 15 %, за Short 30 %"
         );
         // A variable the string does not use is ignored.
-        assert_eq!(tf("macro.long", &[("x", &1)]), "Лонг");
+        assert_eq!(tf("macro.long", &[("x", &1)]), "Long");
     }
 
     fn placeholders(s: &str) -> Vec<String> {
