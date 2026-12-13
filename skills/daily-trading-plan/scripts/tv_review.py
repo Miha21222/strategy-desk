@@ -6,7 +6,7 @@ usage (tradingview-mcp venv python; works in the agent's own tab, on the chart o
            when it is >= thr x ADR) + plan-vs-fact metrics. Nothing is drawn.
   tv_review.py draw fact.json
         -> draws that path as ONE blue solid line, 2 px, arrow at the end; prints its id.
-  tv_review.py shot fact.json out.png [--past 30]
+  tv_review.py shot fact.json out.png [--past 48]
         -> the plan-and-fact picture without the mess of candles under the lines (owner, 13.12.2026 19:38): Bar Replay
            rewinds the chart to the start of the plan window (the moment the plan was made), the frame is set so that the
            window fits to the right of the last candle, the pane is shot, then Replay is ALWAYS stopped (also on an
@@ -24,7 +24,7 @@ closest approach if missed; direction of the day vs the plan; session range in %
 (price within 5% ADR, time within +-1 hour, no run of more than 25% ADR past the point, same ADR zone).
 The agent adds the reasons (technical, macro) and the action to the rows where ok is false.
 """
-import sys, json, datetime
+import sys, json, datetime, math
 from zoneinfo import ZoneInfo
 
 HERE = __file__.replace("\\", "/").rsplit("/", 1)[0]
@@ -63,7 +63,10 @@ DRAW_JS = """
 
 REPLAY_JS = """
 (new Promise(async (resolve) => {
-  const p = __PAYLOAD__; const A = window.TradingViewApi; const rp = A && A._replayApi;
+  const p = __PAYLOAD__; const A = window.TradingViewApi;
+  // Replay is loaded lazily: _replayApi is null until replayApi() was awaited once (laptop, 13.12.2026)
+  let rp = A && A._replayApi;
+  if (!rp && A && typeof A.replayApi === 'function') { try { rp = await A.replayApi(); } catch (e) {} rp = rp || A._replayApi; }
   if (!rp) return resolve(JSON.stringify({no_api: true}));
   const sleep = (ms) => new Promise(r => setTimeout(r, ms));
   const u = (v) => (v && typeof v === 'object' && typeof v.value === 'function') ? v.value() : v;
@@ -91,14 +94,15 @@ REPLAY_JS = """
 """
 
 
-def replay_frame(pane_w, bars, prices, hours, pad=0.08):
+def replay_frame(pane_w, bars, prices, hours, pad=0.08, top=0.30):
     """Frame of the rewound chart: `bars` [[t, high, low]] are the candles left on screen, `prices` the plan and fact
-    prices, `hours` the length of the plan window in H1 bars (the empty room to the right of the last candle)."""
-    future = int(hours) + 3
+    prices, `hours` the H1 bars from the last candle to the last point of the plan or the fact. The room to the right
+    of the last candle also holds the POI labels (8 bars), the room above the candles holds the plan text (`top`)."""
+    future = int(math.ceil(hours)) + 8
     bs = max(2.0, pane_w / (len(bars) + future + 2))
     lo = min([b[2] for b in bars] + list(prices)); hi = max([b[1] for b in bars] + list(prices))
     span = (hi - lo) or 1.0
-    return {"bs": round(bs, 2), "ro": future, "lo": lo - pad * span, "hi": hi + pad * span}
+    return {"bs": round(bs, 2), "ro": future, "lo": lo - pad * span, "hi": hi + top * span}
 
 
 def session_close(symbol, t):
@@ -284,8 +288,9 @@ def main():
     if args[0] == "shot":
         import tv_frame
         out_png = args[2]
-        past = int(args[args.index("--past") + 1]) if "--past" in args else 30
+        past = int(args[args.index("--past") + 1]) if "--past" in args else 48
         t0, t1 = fact["window"]
+        last = max([t1] + [p["time"] for p in fact["fact_points"]] + [r.get("planned_time") or t1 for r in fact.get("poi", [])])
         prices = [p["price"] for p in fact["fact_points"]] + [r["price"] for r in fact.get("poi", [])]
         run = lambda page, payload: json.loads(page.eval(REPLAY_JS.replace("__PAYLOAD__", json.dumps(payload)), await_promise=True))
         with tv_tab.open_chart(tv_tab.sym_arg(args, fact.get("symbol"))) as (page, ch, info):
@@ -295,7 +300,7 @@ def main():
                 g = json.loads(page.eval(tv_frame.BARS_JS % (ch, past)))
                 bars = [b for b in g["bars"] if b[0] <= t0] if st.get("ok") else g["bars"]
                 if st.get("ok") and bars:
-                    fr = replay_frame(g["w"], bars, prices, (t1 - t0) / 3600)
+                    fr = replay_frame(g["w"], bars, prices, (last - t0) / 3600)
                     page.eval(tv_frame.APPLY_JS % (ch, fr["bs"], fr["ro"], fr["lo"], fr["hi"]), await_promise=True)
                     res["frame"] = fr
                 res["shot"] = tv_tab.shot(page, out_png, chart=info["chart"])
