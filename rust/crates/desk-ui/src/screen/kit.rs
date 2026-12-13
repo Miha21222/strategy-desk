@@ -10,7 +10,12 @@ use crate::theme::{radius, space, text, Palette};
 
 /// Text at a size and colour.
 pub fn txt(s: impl Into<String>, size: f32, color: Color32) -> RichText {
-    RichText::new(s).size(size).color(color)
+    // Leading 1.4: wrapped Russian text at 12–15 px reads as a block, not as
+    // a stack of lines (design review of 13.12.2026).
+    RichText::new(s)
+        .size(size)
+        .color(color)
+        .line_height(Some((size * 1.4).round()))
 }
 
 /// Semibold text (Inter SemiBold).
@@ -19,8 +24,17 @@ pub fn bold(s: impl Into<String>, size: f32, color: Color32) -> RichText {
 }
 
 /// A wrapped label.
+/// The longest line of running text: about 95 characters at the base size.
+pub const MEASURE: f32 = 760.0;
+
 pub fn para(ui: &mut Ui, r: RichText) -> Response {
-    ui.add(egui::Label::new(r).wrap())
+    // A line over the whole 1500 px card loses the eye on the way back.
+    let w = ui.available_width().min(MEASURE);
+    ui.scope(|ui| {
+        ui.set_max_width(w);
+        ui.add(egui::Label::new(r).wrap())
+    })
+    .inner
 }
 
 /// `.macro .sub`: a small muted caption above a block.
@@ -93,7 +107,7 @@ pub fn card_ex<R>(
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.label(bold(title, text::BASE, p.fg));
+                            ui.label(bold(title, text::LG, p.fg));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), extra);
                         });
                     })
