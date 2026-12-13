@@ -104,16 +104,36 @@ pub fn card_ex<R>(
                     Stroke::new(1.0, p.border),
                 );
             }
-            Frame::new()
+            // A card in an equal-height row ([`grid2_cells`]) fills up to the
+            // height its neighbour had on the last frame.
+            let fill_to = ui
+                .ctx()
+                .data_mut(|d| d.remove_temp::<f32>(row_fill_id()))
+                .unwrap_or(0.0);
+            let out = Frame::new()
                 .inner_margin(Margin::symmetric(space::S6 as i8, space::S5 as i8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = space::S5;
                     body(ui)
                 })
-                .inner
+                .inner;
+            let natural = ui.min_rect().height();
+            ui.ctx().data_mut(|d| d.insert_temp(row_last_id(), natural));
+            if fill_to > natural + 0.5 {
+                ui.allocate_space(egui::vec2(ui.available_width(), fill_to - natural));
+            }
+            out
         })
         .inner
+}
+
+fn row_fill_id() -> egui::Id {
+    egui::Id::NULL.with("desk-row-fill")
+}
+
+fn row_last_id() -> egui::Id {
+    egui::Id::NULL.with("desk-row-last")
 }
 
 /// A tinted box (`.mlight`, `.demo-banner`, `.todo .cancel`).
@@ -315,10 +335,28 @@ pub fn grid2(ui: &mut Ui, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui
 pub fn grid2_cells(ui: &mut Ui, mut cell: impl FnMut(&mut Ui, usize)) {
     let w = ui.available_width();
     if w >= 2.0 * 360.0 + space::S6 {
+        // Equal heights: each cell's first card fills up to the taller of the
+        // two as measured on the last frame (owner, 13.12.2026: no ragged row).
+        let id = ui.next_auto_id().with("row-heights");
+        let prev: [f32; 2] = ui.ctx().data(|d| d.get_temp(id)).unwrap_or([0.0; 2]);
+        let target = prev[0].max(prev[1]);
+        let mut now = [0.0_f32; 2];
         columns(ui, 2, |i, ui| {
             ui.spacing_mut().item_spacing.y = space::S6;
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(row_fill_id(), target);
+                d.remove_temp::<f32>(row_last_id());
+            });
             cell(ui, i);
+            now[i] = ui.ctx().data_mut(|d| {
+                d.remove_temp::<f32>(row_fill_id());
+                d.remove_temp::<f32>(row_last_id()).unwrap_or(0.0)
+            });
         });
+        if now != prev {
+            ui.ctx().data_mut(|d| d.insert_temp(id, now));
+            ui.ctx().request_repaint();
+        }
     } else {
         cell(ui, 0);
         cell(ui, 1);

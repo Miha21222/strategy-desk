@@ -308,6 +308,8 @@ pub fn show(
     let args = split
         .as_ref()
         .filter(|s| !s.long.is_empty() || !s.short.is_empty());
+    let mut news_inline = false;
+    let mut open_note = false;
     if let (Some(s), Some(res)) = (scale, res) {
         kit::card(
             ui,
@@ -315,9 +317,29 @@ pub fn show(
             Some(t("macro.whereTitle")),
             CardKind::Plain,
             |ui| match args {
-                Some(sp) => kit::split2(ui, 0.36, 320.0, 420.0, |ui, i, _| {
+                Some(sp) => kit::split2(ui, 0.36, 320.0, 420.0, |ui, i, side| {
                     if i == 0 {
                         hero_body(ui, p, s, res, &cx.day.zones);
+                        // The room under the gauge carries the news and the
+                        // calendar (owner, 13.12.2026: no empty halves).
+                        if side && has_news(snap_r) {
+                            news_inline = true;
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.label(bold(t("desk.newsCal"), text::BASE, p.fg));
+                                if snap_r.note.is_some() {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if kit::link(ui, p, t("macro.openNote")).clicked() {
+                                                open_note = true;
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                            news_body(ui, p, snap_r);
+                        }
                     } else {
                         ui.label(bold(t("macro.whyTitle"), text::BASE, p.fg));
                         why_body(ui, cx, sp, &mut st.factor);
@@ -327,8 +349,7 @@ pub fn show(
             },
         );
     }
-    let mut open_note = false;
-    if has_news(snap_r) && news_cal_card(ui, p, snap_r) {
+    if !news_inline && has_news(snap_r) && news_cal_card(ui, p, snap_r) {
         open_note = true;
     }
     if let Some(k) = ott_card(ui, cx, st, tex, snap, out) {
@@ -1219,8 +1240,6 @@ const NEWS_EVENTS_SHOWN: usize = 4;
 /// day's events by time with their importance, the headlines' tone; reasons,
 /// risks and sources folded. Returns `true` when «Открыть заметку» was pressed.
 fn news_cal_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) -> bool {
-    let v = snap_r.verdict.as_deref();
-    let c = snap_r.collect.as_deref();
     let mut open = false;
     let has_note = snap_r.note.is_some();
     let extra = |ui: &mut Ui| {
@@ -1234,7 +1253,18 @@ fn news_cal_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) -> bool {
         Some(t("desk.newsCal")),
         CardKind::Plain,
         extra,
-        |ui| {
+        |ui| news_body(ui, p, snap_r),
+    );
+    open
+}
+
+/// The body of «Новости и календарь»: the news verdict, the events by time,
+/// the headline counts and the folded details.
+fn news_body(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) {
+    let v = snap_r.verdict.as_deref();
+    let c = snap_r.collect.as_deref();
+    {
+        {
             if let Some(v) = v {
                 let key = v.verdict.clone().unwrap_or_default();
                 let tone = match key.as_str() {
@@ -1343,9 +1373,8 @@ fn news_cal_card(ui: &mut Ui, p: &Palette, snap_r: &RegionSnapshot) -> bool {
                     .default_open(false)
                     .show_unindented(ui, |ui| news_details(ui, p, v));
             }
-        },
-    );
-    open
+        }
+    }
 }
 
 fn news_details(ui: &mut Ui, p: &Palette, v: &MacroVerdict) {
