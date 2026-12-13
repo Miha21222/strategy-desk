@@ -44,6 +44,7 @@ if (Test-Path $settingsFile) {
 $skillVer = Join-Path $env:USERPROFILE '.tvmcp\skill_restore\daily-trading-plan\SD-VERSION'
 if (Test-Path $skillVer) { Say ("  скилл плана в рабочей папке: {0}" -f (Get-Content $skillVer -Raw).Trim()) }
 else { Say "  скилл плана в рабочей папке: файла SD-VERSION нет (появится после первого запуска плана)" }
+Say "  (рабочая папка скилла обновляется до версии из приложения при следующем запуске плана)"
 
 Head "2. Задачи Планировщика Windows"
 $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'Strategy Desk *' -or $_.TaskName -like 'Trading *' -or $_.TaskName -like 'DTP*' })
@@ -54,13 +55,22 @@ foreach ($t in ($tasks | Sort-Object TaskName)) {
     $i = $t | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
     $a = $t.Actions | Select-Object -First 1
     $trig = ($t.Triggers | ForEach-Object { if ($_.StartBoundary) { ([datetime]$_.StartBoundary).ToString('HH:mm') } }) -join ', '
-    $days = ($t.Triggers | ForEach-Object { $_.DaysOfWeek }) -join ','
+    $mask = ($t.Triggers | Select-Object -First 1).DaysOfWeek
+    $dow = if ($mask -eq 62) { 'Пн–Пт' } elseif ($mask -eq 127) { 'каждый день' } elseif ($null -eq $mask) { 'не по дням недели' } else { "маска $mask" }
     Say ("  {0}" -f $t.TaskName)
-    Say ("     состояние: {0}   время: {1}   дни (маска): {2}   будит компьютер: {3}" -f $t.State, $trig, $days, $t.Settings.WakeToRun)
+    Say ("     состояние: {0}   время: {1}   дни: {2}   будит компьютер: {3}" -f $t.State, $trig, $dow, $t.Settings.WakeToRun)
     Say ("     запуск при пропуске: {0}   только от сети: {1}   лимит: {2}" -f $t.Settings.StartWhenAvailable, $t.Settings.DisallowStartIfOnBatteries, $t.Settings.ExecutionTimeLimit)
     if ($i) {
         $code = '0x{0:X}' -f $i.LastTaskResult
         Say ("     последний запуск: {0}   код: {1}   следующий: {2}   пропущено: {3}" -f $i.LastRunTime, $code, $i.NextRunTime, $i.NumberOfMissedRuns)
+        # A start well after the trigger means the PC was asleep or off at that minute.
+        $first = $t.Triggers | Select-Object -First 1
+        if ($t.TaskName -like 'Strategy Desk *' -and $first.StartBoundary -and $i.LastRunTime -and $i.LastRunTime.Year -gt 2000) {
+            $planned = $i.LastRunTime.Date + ([datetime]$first.StartBoundary).TimeOfDay
+            $late = [int]($i.LastRunTime - $planned).TotalMinutes
+            if ($late -lt 0) { $late += 1440 }
+            if ($late -gt 10) { Problem ("«{0}»: последний запуск {1} опоздал на {2} мин от времени задачи (компьютер спал или был выключен)" -f $t.TaskName, $i.LastRunTime.ToString('dd.MM HH:mm'), $late) }
+        }
         if ($t.TaskName -like 'Strategy Desk *' -and $i.LastTaskResult -ne 0 -and $i.LastTaskResult -ne 267011 -and $i.LastTaskResult -ne 267009) { Problem "«$($t.TaskName)»: последний код $code" }
     }
     Say ("     команда: {0} {1}" -f $a.Execute, $a.Arguments)
@@ -74,12 +84,17 @@ foreach ($t in ($tasks | Sort-Object TaskName)) {
 
 Head "3. Пробуждение компьютера"
 try {
-    $wt = (powercfg /query SCHEME_CURRENT SUB_SLEEP RTCWAKE) 2>$null | Select-String 'Current (AC|DC) Power Setting Index|Текущее значение'
-    foreach ($l in $wt) { Say ("  {0}" -f $l.Line.Trim()) }
-    Say "  (0 = таймеры пробуждения выключены, 1 = включены, 2 = только важные)"
-    $timers = (powercfg /waketimers) 2>$null
-    Say "  активные таймеры пробуждения:"
-    foreach ($l in $timers) { if ($l.Trim()) { Say ("     {0}" -f $l.Trim()) } }
+    $q = @(powercfg /query SCHEME_CURRENT SUB_SLEEP RTCWAKE 2>&1)
+    $idx = @($q | Where-Object { "$_" -match '0x0000000[0-9a-fA-F]\s*$' } | Select-Object -Last 2)
+    if ($idx.Count -eq 2) {
+        Say ("  таймеры пробуждения, от сети:    {0}" -f ("$($idx[0])" -replace '^.*:\s*', ''))
+        Say ("  таймеры пробуждения, от батареи: {0}" -f ("$($idx[1])" -replace '^.*:\s*', ''))
+        Say "  (0x0 = выключены, 0x1 = включены, 0x2 = только важные)"
+        if ("$($idx[0])" -match '0x00000000\s*$') { Problem "таймеры пробуждения от сети выключены: задачи плана не разбудят компьютер" }
+    } else { Say "  настройку таймеров пробуждения прочитать не удалось" }
+    $timers = @(powercfg /waketimers 2>&1)
+    Say "  активные таймеры пробуждения (нужны права администратора, без них будет отказ):"
+    foreach ($l in $timers) { if ("$l".Trim()) { Say ("     {0}" -f "$l".Trim()) } }
 } catch { Say "  powercfg недоступен: $($_.Exception.Message)" }
 
 Head "4. Журналы запусков за $Days дн."
@@ -89,11 +104,16 @@ $runLogs = @()
 if (Test-Path $logs) {
     $runLogs = @(Get-ChildItem $logs -Filter 'run-*.log' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $since } | Sort-Object LastWriteTime)
     if ($runLogs.Count -eq 0) { Problem "за $Days дн. нет ни одного журнала run-*.log: задачи не запускались или не дошли до Desk" }
-    foreach ($f in $runLogs) {
+    foreach ($f in ($runLogs | Sort-Object Name)) {
         $lines = @(Get-Content $f.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)
-        $last = ($lines | Select-Object -Last 3) -join ' | '
-        Say ("  {0}   {1}   {2} строк" -f $f.Name, $f.LastWriteTime.ToString('dd.MM HH:mm'), $lines.Count)
-        Say ("     конец: {0}" -f $last)
+        $idle = @($lines | Where-Object { $_ -match 'nothing to do' }).Count -gt 0
+        $exit = ($lines | Where-Object { $_ -match 'exit code' } | Select-Object -Last 1)
+        $cost = ($lines | Where-Object { $_ -match '\[cost\]' } | Select-Object -Last 1)
+        $tail = if ($idle) { 'запуск пришёлся не на минуту окна, работы не было' } else { (@($exit, $cost) | Where-Object { $_ } | ForEach-Object { "$_".Trim() }) -join '   ' }
+        Say ("  {0}   записан {1}   строк: {2}   {3}" -f $f.Name, $f.LastWriteTime.ToString('dd.MM HH:mm'), $lines.Count, $tail)
+        if ($idle) { Problem ("{0}: задача стартовала не в свою минуту (компьютер проснулся поздно), обзор по расписанию не собран" -f $f.Name) }
+        elseif ($exit -and "$exit" -notmatch 'exit code:?\s*0\b') { Problem ("{0}: {1}" -f $f.Name, "$exit".Trim()) }
+        elseif (-not $exit) { Say "     (строки с кодом выхода нет: запуск мог ещё идти или был прерван)" }
     }
     foreach ($lock in @('run.lock', 'plan.lock', 'plan.wait.lock')) {
         $lf = Join-Path $logs $lock
@@ -111,12 +131,17 @@ if ($vault -and (Test-Path (Join-Path $vault 'indices-kb\state'))) {
         $have = @()
         foreach ($pair in @(@('Европа', "scale_${k}_eu.json"), @('США', "scale_${k}_us.json"), @('итог', "review_${k}.json"))) {
             $f = Join-Path $state $pair[1]
-            if (Test-Path $f) { $have += ("{0} {1}" -f $pair[0], (Get-Item $f).LastWriteTime.ToString('HH:mm')) } else { $have += ("{0} НЕТ" -f $pair[0]) }
+            if (Test-Path $f) { $have += ("{0} есть ({1})" -f $pair[0], (Get-Item $f).LastWriteTime.ToString('dd.MM HH:mm')) }
+            else {
+                $have += ("{0} НЕТ" -f $pair[0])
+                $due = @{ 'Европа' = 10; 'США' = 17; 'итог' = 21 }[$pair[0]]
+                if ($d -gt 0 -or (Get-Date).Hour -ge $due) { Problem ("{0}: нет файла «{1}»" -f $k, $pair[0]) }
+            }
         }
-        $ott = @(Get-ChildItem $state -Filter "ott_${k}_*.json" -ErrorAction SilentlyContinue | ForEach-Object { $_.BaseName -replace "ott_${k}_", '' })
+        $ott = @(Get-ChildItem $state -Filter "ott_${k}_*.json" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.test.*' } | ForEach-Object { $_.BaseName -replace "ott_${k}_", '' })
         Say ("  {0} {1}: {2}; траектория: {3}" -f $k, $day.ToString('ddd'), ($have -join ', '), ($(if ($ott.Count) { $ott -join ' ' } else { 'НЕТ' })))
     }
-    Say "  (время показывает, когда файл записан в последний раз; «НЕТ» в прошедший будний день значит, что запуск не дал результата)"
+    Say "  (в скобках время последней записи файла: если обзор пересобирали позже, это время пересборки, а не запуска по расписанию)"
 } else { Say "  папка проекта не найдена, этот шаг пропущен" }
 
 Head "6. Журнал Планировщика (последние события задач Desk)"
@@ -125,8 +150,11 @@ try {
         Where-Object { $_.TimeCreated -ge $since -and $_.Message -like '*Strategy Desk*' -and $_.Id -in 100, 101, 102, 103, 111, 129, 201, 202, 203, 322, 329 } |
         Sort-Object TimeCreated | Select-Object -Last 60
     foreach ($e in $ev) { Say ("  {0}  id {1}  {2}" -f $e.TimeCreated.ToString('dd.MM HH:mm:ss'), $e.Id, (($e.Message -split "`n")[0]).Trim()) }
-    if (-not $ev) { Say "  событий нет (журнал Планировщика может быть выключен: это не ошибка)" }
-} catch { Say "  журнал Планировщика недоступен или выключен: $($_.Exception.Message)" }
+    if (-not $ev) { Say "  событий задач Desk за этот срок нет" }
+} catch {
+    Say "  Журнал Планировщика выключен или пуст (так бывает по умолчанию, это не ошибка)."
+    Say "  Включить на будущее (PowerShell от администратора): wevtutil sl Microsoft-Windows-TaskScheduler/Operational /e:true"
+}
 
 Head "Итог"
 if ($problems.Count -eq 0) { Say "  Проблем не найдено." }
@@ -147,5 +175,5 @@ try {
     Write-Host ""
     Write-Host "Отчёт:   $report"
     Write-Host "Журналы: $zip"
-    Write-Host "Пришлите оба файла. Секретов в них нет: Desk не пишет сессию TradingView ни в настройки, ни в журналы."
+    Write-Host "Пришлите оба файла. Сессии TradingView и ключей в них нет. Есть имя компьютера и пользователя, путь к папке проекта и тексты планов из журналов."
 } catch { Write-Host "Архив журналов собрать не удалось: $($_.Exception.Message). Пришлите отчёт $report и папку $logs" }
