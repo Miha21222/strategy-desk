@@ -59,6 +59,58 @@ pub const TEST_NOTE: &str = "
 ТЕСТОВЫЙ ПРОГОН (запрошен Майклом вручную). Строй план на {DATE} полностью, даже если окно уже прошло или файл плана уже есть: правила пропуска и «запуск не нужен» в этом прогоне не действуют. Анализ веди по графику как на момент до открытия окна, исход окна в план не подставляй. В ott-файл поставь \"test\": true. BIAS в индикатор не ставь, алерты не создавай и не удаляй, tv_ind.py set не вызывай, в Telegram не отправляй. Разбор вчерашних планов в этом прогоне не делай.
 ";
 
+/// How long a plan run waits for the one in progress: as long as a run may last.
+pub const PLAN_WAIT: Duration = PLAN_TIMEOUT;
+
+/// How often the waiting run looks at the lock.
+pub const PLAN_POLL: Duration = Duration::from_secs(30);
+
+/// What [`take_or_wait`] got.
+pub(crate) enum Wait {
+    /// `plan.lock` is ours, after `waited`.
+    Got {
+        lock: crate::run::RunLock,
+        waited: Duration,
+    },
+    /// Another run holds `plan.lock` and a third already waits for it.
+    Queued,
+    /// The run in progress outlived `wait`.
+    TimedOut,
+}
+
+/// `plan.lock`, or a place in the queue behind the run that holds it: one
+/// waiter at most (`plan.wait.lock`), it polls every `poll` up to `wait`.
+pub(crate) fn take_or_wait(
+    dir: &Path,
+    now: DateTime<Utc>,
+    wait: Duration,
+    poll: Duration,
+    mut clock: impl FnMut() -> DateTime<Utc>,
+    mut sleep: impl FnMut(Duration),
+) -> Wait {
+    use crate::run::RunLock;
+    if let Some(lock) = RunLock::take_named(dir, "plan.lock", now, PLAN_TIMEOUT) {
+        return Wait::Got {
+            lock,
+            waited: Duration::ZERO,
+        };
+    }
+    let Some(_waiter) = RunLock::take_named(dir, "plan.wait.lock", now, PLAN_WAIT) else {
+        return Wait::Queued;
+    };
+    loop {
+        sleep(poll);
+        let t = clock();
+        let waited = (t - now).to_std().unwrap_or_default();
+        if let Some(lock) = RunLock::take_named(dir, "plan.lock", t, PLAN_TIMEOUT) {
+            return Wait::Got { lock, waited };
+        }
+        if waited >= wait {
+            return Wait::TimedOut;
+        }
+    }
+}
+
 /// The skill's folder name, in the installer and in the working place.
 pub const SKILL_NAME: &str = "daily-trading-plan";
 
@@ -328,11 +380,36 @@ pub fn run_plan(a: PlanArgs<'_>) -> i32 {
         },
         "run plan",
     );
-    // One plan run at a time; reviews have their own lock.
-    let Some(_lock) = crate::run::RunLock::take_named(&paths::logs_dir(&data), "plan.lock", a.now)
-    else {
-        log.line("another plan run is in progress: nothing to do");
-        return 0;
+    // One plan run at a time; reviews have their own lock. A run that finds
+    // another one going waits for it (10.12.2026: the laptop woke at 10:40,
+    // the 08:30 and 09:40 jobs fired together, and the second one, the step
+    // that sets BIAS, gave up). One run waits at most; a third has nothing to
+    // add, the waiting one will do the next step.
+    let (_lock, waited) = match take_or_wait(
+        &paths::logs_dir(&data),
+        a.now,
+        PLAN_WAIT,
+        PLAN_POLL,
+        Utc::now,
+        std::thread::sleep,
+    ) {
+        Wait::Got { lock, waited } => {
+            if !waited.is_zero() {
+                log.line(&format!(
+                    "waited {} min for the previous plan run",
+                    waited.as_secs() / 60
+                ));
+            }
+            (lock, waited)
+        }
+        Wait::Queued => {
+            log.line("another plan run is in progress and one already waits: nothing to do");
+            return 0;
+        }
+        Wait::TimedOut => {
+            log.line("the previous plan run did not end in time: nothing done");
+            return 1;
+        }
     };
     let python = built
         .python
@@ -349,7 +426,11 @@ pub fn run_plan(a: PlanArgs<'_>) -> i32 {
     let mut text = prompt(
         mode,
         date,
-        &local.format("%Y-%m-%d %H:%M").to_string(),
+        // The clock after the wait: the skill picks its step by the files,
+        // and writes the time it worked.
+        &(local + chrono::Duration::from_std(waited).unwrap_or_default())
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
         &skill,
         &python,
         &tvmcp,
@@ -389,6 +470,81 @@ pub fn run_plan(a: PlanArgs<'_>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(min: i64) -> DateTime<Utc> {
+        chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 12, 10, 8, 40, 0).unwrap()
+            + chrono::Duration::minutes(min)
+    }
+
+    /// 10.12.2026 10:40: the 08:30 and 09:40 jobs fire together. The second
+    /// waits for the first and runs after it, a third does not queue.
+    #[test]
+    fn a_second_plan_run_waits_for_the_first() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path();
+        let Wait::Got {
+            lock: first,
+            waited,
+        } = take_or_wait(dir, at(0), PLAN_WAIT, PLAN_POLL, || at(0), |_| {})
+        else {
+            panic!("the first run takes the lock");
+        };
+        assert!(waited.is_zero());
+        // While the second polls, a third comes and finds the queue taken;
+        // the first ends at minute 12.
+        let minute = std::cell::Cell::new(0);
+        let mut first = Some(first);
+        let mut third_queued = false;
+        let got = take_or_wait(
+            dir,
+            at(0),
+            PLAN_WAIT,
+            PLAN_POLL,
+            || at(minute.get()),
+            |_| {
+                minute.set(minute.get() + 1);
+                if minute.get() == 3 {
+                    third_queued = matches!(
+                        take_or_wait(dir, at(3), PLAN_WAIT, PLAN_POLL, || at(3), |_| {}),
+                        Wait::Queued
+                    );
+                }
+                if minute.get() == 12 {
+                    first.take();
+                }
+            },
+        );
+        assert!(third_queued, "one waiter at most");
+        match got {
+            Wait::Got { waited, .. } => assert_eq!(waited, Duration::from_secs(12 * 60)),
+            _ => panic!("the second run gets the lock when the first ends"),
+        }
+        assert!(
+            !dir.join("plan.wait.lock").exists(),
+            "the queue is free again"
+        );
+    }
+
+    #[test]
+    fn a_run_that_never_ends_is_not_waited_for_forever() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path();
+        let _first = match take_or_wait(dir, at(0), PLAN_WAIT, PLAN_POLL, || at(0), |_| {}) {
+            Wait::Got { lock, .. } => lock,
+            _ => panic!("the first run takes the lock"),
+        };
+        let minute = std::cell::Cell::new(0);
+        let got = take_or_wait(
+            dir,
+            at(0),
+            Duration::from_secs(30 * 60),
+            PLAN_POLL,
+            || at(minute.get()),
+            |_| minute.set(minute.get() + 1),
+        );
+        assert!(matches!(got, Wait::TimedOut));
+        assert!(!dir.join("plan.wait.lock").exists());
+    }
 
     #[test]
     fn args() {

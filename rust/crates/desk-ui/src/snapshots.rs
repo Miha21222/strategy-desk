@@ -61,10 +61,10 @@ fn gauge_harness(theme: Theme, value: f32) -> Harness<'static, f32> {
 #[test]
 fn gauge_names_value_and_zone() {
     for (v, expect) in [
-        (-80.0, "−80%, сильный шорт"),
+        (-80.0, "−80%, сильный Short"),
         (0.0, "0%, нет перевеса"),
-        (30.0, "+30%, лонг"),
-        (100.0, "+100%, сильный лонг"),
+        (30.0, "+30%, Long"),
+        (100.0, "+100%, сильный Long"),
     ] {
         let mut h = gauge_harness(Theme::Dark, v);
         h.run();
@@ -238,7 +238,7 @@ fn ask_first_shows_only_the_question() {
         "Почему так",
         "Не согласен?",
         "Подробнее",
-        "сильный шорт",
+        "сильный Short",
         "−41%",
         "из 2 верно",
     ] {
@@ -266,13 +266,15 @@ fn peek_opens_the_review_and_marks_the_answer() {
         "Куда смотрит рынок",
         "Траектория ОТТ",
         "Почему так",
-        "Можно торговать, риск 1 %",
+        "Торгуем, риск 1 %",
     ] {
         assert!(has(&h, s), "missing after peek: {s}");
     }
     assert!(!has(&h, "Показать обзор без ответа"));
     // US has no drift signals: no empty «Что изменилось» frame.
     assert!(!has(&h, "Что изменилось"));
+    // «Исход окна» left the window's review (owner, 13.12.2026 18:37).
+    assert!(!has(&h, "ИСХОД ОКНА"));
     // The evening tile stays hidden while Europe is unanswered.
     assert!(has(&h, "после твоего взгляда"));
     h.get_by_label("вниз").click();
@@ -331,10 +333,12 @@ fn said_day_shows_read_memory_and_every_factor() {
     }
     assert!(!has(&h, "Сначала твой взгляд"));
     // Owner rule (TZ item 6): every factor that voted is listed in «Почему так».
+    // The silent ones left the block on 13.12.2026 (they stay in «Подробнее»).
+    assert!(!has(&h, "молчат:"));
     let day = demo_snapshot(d("2026-09-14")).day.unwrap();
     let scale = day.eu.scale.as_deref().unwrap();
     let split = desk_core::gauge::split_factors(&scale.factors);
-    for f in split.long.iter().chain(&split.short).chain(&split.silent) {
+    for f in split.long.iter().chain(&split.short) {
         // The tag is the config's current name, else the file's.
         let id = f.id.as_deref().unwrap();
         let name = day.factor_name_in(Region::Eu, id).unwrap();
@@ -345,9 +349,6 @@ fn said_day_shows_read_memory_and_every_factor() {
         if let Some(why) = f.why.as_deref().filter(|w| !w.is_empty()) {
             assert!(has(&h, why), "thesis missing: {why}");
         }
-    }
-    if !split.silent.is_empty() {
-        assert!(has(&h, "молчат:"));
     }
     // Silent factors are names only in the folded line: their `why` («… ·
     // молчит», or the old «сегодня молчит: …») and no «молчит» badge.
@@ -361,7 +362,7 @@ fn said_day_shows_read_memory_and_every_factor() {
     const { assert!(!crate::settings::DISCUSS) };
     assert!(!has(&h, "Не согласен?"));
     // News and the calendar are on the main screen, not in «Подробнее».
-    assert!(has(&h, "Подробнее: уровни, все факторы, группы, фон дня"));
+    assert!(has(&h, "Подробнее: уровни, все доводы, группы, фон дня"));
     // No similar days until desk-core writes them: no empty card.
     assert!(!has(&h, "Похожие дни"));
 }
@@ -371,10 +372,10 @@ fn sample_similar(date: &str) -> desk_core::vault::Similar {
     let v = serde_json::json!({
         "date": date, "region": "eu", "asof": format!("{date} 09:31"),
         "days": [
-            {"date": "2026-09-08", "score": 0.84, "match": ["пила", "ночь ≥ 0.8 ADR", "стрелка −41"],
+            {"date": "2026-09-08", "score": 0.84, "match": ["боковик", "ход ETH ≥ 0.8 ADR", "перевес −41"],
              "day_move": {"side": "SHORT", "pct_adr": -0.62}, "ib_move": {"side": "SHORT", "reach": "IB1"},
              "verdict": "план дошёл до IB1"},
-            {"date": "2026-08-27", "score": 0.71, "match": ["сняли максимум ночи", "новости за шорт"],
+            {"date": "2026-08-27", "score": 0.71, "match": ["сняли PRE H", "новости за Short"],
              "day_move": {"side": "FLAT", "pct_adr": 0.18}, "ib_move": {"side": "LONG", "reach": "IB"}},
             {"date": "2026-08-13", "score": 0.66, "match": ["понедельник после тренда", "VIX растёт"],
              "day_move": {"side": "SHORT", "pct_adr": -0.91}, "ib_move": {"side": "SHORT", "reach": "IB2"}}
@@ -471,9 +472,9 @@ fn similar_days_card_from_the_sample() {
     for s in [
         "Похожие дни",
         "Вторник, 8 сентября",
-        "совпало: пила · ночь ≥ 0.8 ADR · стрелка −41",
+        "совпало: боковик · ход ETH ≥ 0.8 ADR · перевес −41",
         "день: вниз 0.62 ADR · от IB: вниз до IB1",
-        "разбор: план дошёл до IB1",
+        "итог дня: план дошёл до IB1",
         // 14.09 has scored rows: today's arguments on that day.
         "сегодняшние доводы в тот день:",
         "от IB: вверх пробой без IB1",
@@ -514,7 +515,9 @@ fn evening_asks_your_day_first() {
         "Как прошёл день",
         "Окно пошло:",
         "Идеи на проверке",
-        "Уроки дня",
+        "Что меняю",
+        "Точность анализа",
+        "Почему так: что отработало",
     ] {
         assert!(has(&h, s), "missing: {s}");
     }
@@ -672,7 +675,7 @@ fn ott_card_shows_the_skill_plan() {
     let date = "2026-10-26";
     let raw = serde_json::json!({
         "date": date, "symbol": "ES1!", "run_at": "2026-10-26T15:04:00+02:00",
-        "bias": "Bearish", "summary": "IB шорт до IB1",
+        "bias": "Bearish", "summary": "IB Short до IB1",
         "ib": {"side": "short", "reach": "IB1", "window": "16:30–18:30", "in_adr": false,
                "poi": "POI-3", "why": "IB1 за остатком ADR"},
         "theses": [
@@ -706,16 +709,13 @@ fn ott_card_shows_the_skill_plan() {
     h.run();
     for s in [
         "Траектория ОТТ",
-        "Окно 16:30–18:30: шорт до IB1, цель у POI-3",
+        "Окно 16:30–18:30: Short до IB1, цель у POI-3",
         "цель за остатком ADR",
         "ПУТЬ ПО ТОЧКАМ",
         "POI-1 (ETH H)",
         "выше 7293",
         "ИНДИКАТОР IB SETUPS",
         "не созданы, запусти «IB Setups - алерты.cmd»",
-        "ИСХОД ОКНА",
-        "сделки не было, и это верно",
-        "Путь стрелки: по плану",
     ] {
         assert!(has(&h, s), "missing in the ОТТ card: {s}");
     }
@@ -729,5 +729,295 @@ fn ott_card_shows_the_skill_plan() {
             &egui_kittest::SnapshotOptions::new()
                 .output_path(concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots")),
         );
+    }
+}
+
+/// The window review in full (owner's request of 10.12.2026): the decision
+/// card, the gauge, news and calendar, the arguments, the skill's trajectory
+/// and similar days, on a wide and a narrow window.
+fn full_review(width: f32, height: f32) -> Harness<'static, DeskApp> {
+    full_review_with(
+        width,
+        height,
+        serde_json::json!({"set": "Шорт", "day": "Пн", "by": "skill", "alerts": "ok"}),
+    )
+}
+
+fn full_review_with(
+    width: f32,
+    height: f32,
+    indicator: serde_json::Value,
+) -> Harness<'static, DeskApp> {
+    let date = "2026-09-14";
+    let raw = serde_json::json!({
+        "date": date, "symbol": "FDAX1!", "run_at": "2026-09-14T09:34:00+03:00",
+        "bias": "Bearish", "summary": "IB Short до IB1",
+        "ib": {"side": "short", "reach": "IB1", "window": "10:00–12:00", "in_adr": true,
+               "poi": "POI-2", "why": "IB1 внутри ADR"},
+        "theses": [
+            {"thesis": "POI-1 (Asia H)", "plan": "23410 · 10:15", "why": "снятие Asia H"},
+            {"thesis": "Отмена", "plan": "выше 23480", "why": "FVG-"}
+        ],
+        "indicator": indicator
+    });
+    let plan = desk_core::ott::normalize_plan(&raw, date, "FDAX").unwrap();
+    let mut snap = demo_snapshot(d(date));
+    let mut day = (**snap.day.as_ref().unwrap()).clone();
+    day.eu.ott = desk_core::ott::build(vec![plan], date, Region::Eu);
+    day.eu.similar = Some(sample_similar(date));
+    if let Some(v) = day.eu.verdict.as_ref() {
+        let mut raw = v.raw().clone();
+        raw["card"] = serde_json::json!({
+            "market_state": "Боковик, ETH снял PDH и вернулся ниже.",
+            "where": "Short от IB к IB1.",
+            "how": "Вход на возврате к POI-1 после снятия Asia H.",
+            "plan_b": "Если IB вверх, жду Retest и не открываю Long против фона.",
+            "cancel": "Закрепление выше 23480."
+        });
+        day.eu.verdict = Some(desk_core::vault::Raw::new(raw));
+    }
+    snap.day = Some(Arc::new(day));
+
+    let ctx = egui::Context::default();
+    let clock = Clock::Fixed(parse_now(TODAY).unwrap());
+    let mut app = DeskApp::new(&ctx, clock, None, Some(demo_vault()));
+    app.set_snapshot(snap);
+    app.textures_mut().sync = true;
+    let s = app.screen_mut();
+    s.go(d(date));
+    s.win = Some(WindowId::Eu);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_theme(Theme::Light)
+        .with_context_setup(setup)
+        .build_ui_state(|ui, app: &mut DeskApp| app.draw(ui), app);
+    h.run();
+    h
+}
+
+/// The rect of the first widget whose label is exactly `s`.
+fn rect_of(h: &Harness<'_, DeskApp>, s: &str) -> egui::Rect {
+    h.get_by_label(s).rect()
+}
+
+/// Owner's layout of 13.12.2026 on a wide window.
+#[test]
+fn wide_review_pairs_the_bars_and_stacks_the_blocks() {
+    let h = full_review(1900.0, 2600.0);
+    // «Твой взгляд» | «Обзор готов», «Сегодня помни» | «Решение на окно»,
+    // then «Что изменилось» (owner, 13.12.2026 18:37).
+    let (done, said) = (rect_of(&h, "Обзор готов"), rect_of(&h, "Твой взгляд:"));
+    assert!((done.center().y - said.center().y).abs() < 12.0 && said.right() < done.left());
+    let (rem, drift) = (rect_of(&h, "Сегодня помни"), rect_of(&h, "Что изменилось"));
+    let card = rect_of(&h, "Решение на окно");
+    assert!((rem.top() - card.top()).abs() < 2.0 && card.left() > rem.right());
+    assert!(drift.top() > rem.bottom() && (drift.left() - rem.left()).abs() < 2.0);
+    // One block: the gauge on the left, the arguments on the right.
+    let gauge = rect_of(&h, "Куда смотрит рынок");
+    let head = rect_of(&h, "Всё указывает вниз. Ищем Short.");
+    let why = rect_of(&h, "Почему так");
+    assert!(
+        card.bottom() < gauge.top() && drift.bottom() < gauge.top(),
+        "the decision card stays on top"
+    );
+    assert!(why.left() > head.right(), "arguments right of the gauge");
+    assert!(
+        why.top() > gauge.bottom() && why.top() < head.top(),
+        "in the same block"
+    );
+    // Then news, the trajectory and similar days, each over the whole width.
+    let news = rect_of(&h, "Новости и календарь");
+    let ott = rect_of(&h, "Траектория ОТТ");
+    let similar = rect_of(&h, "Похожие дни");
+    assert!(head.bottom() < news.top() && news.top() < ott.top() && ott.top() < similar.top());
+    for r in [news, ott, similar] {
+        assert!((r.left() - gauge.left()).abs() < 2.0, "whole width");
+    }
+}
+
+#[test]
+fn narrow_window_stacks_the_review_in_one_column() {
+    let h = full_review(800.0, 4600.0);
+    let (done, said) = (rect_of(&h, "Обзор готов"), rect_of(&h, "Твой взгляд:"));
+    assert!(done.top() > said.bottom());
+    let (rem, drift) = (rect_of(&h, "Сегодня помни"), rect_of(&h, "Что изменилось"));
+    assert!(drift.top() > rem.bottom());
+    let gauge = rect_of(&h, "Куда смотрит рынок");
+    let head = rect_of(&h, "Всё указывает вниз. Ищем Short.");
+    let why = rect_of(&h, "Почему так");
+    let news = rect_of(&h, "Новости и календарь");
+    let ott = rect_of(&h, "Траектория ОТТ");
+    let similar = rect_of(&h, "Похожие дни");
+    assert!(why.top() > head.bottom(), "arguments under the gauge");
+    assert!(why.top() < news.top() && news.top() < ott.top() && ott.top() < similar.top());
+    for r in [news, ott, similar] {
+        assert!((r.left() - gauge.left()).abs() < 2.0, "one column");
+    }
+}
+
+/// A weekend asks nothing and promises no review.
+#[test]
+fn a_weekend_has_no_question() {
+    let mut h = screen(
+        Theme::Light,
+        "2026-10-25T10:00",
+        "2026-10-25",
+        Some(WindowId::Eu),
+    );
+    h.run();
+    assert!(has(&h, "Выходной: торгов нет."));
+    assert!(has(&h, "Выходной: окон сегодня нет, обзор сам не придёт."));
+    assert!(!has(&h, "куда пойдёт"));
+}
+
+/// BIAS «Нет» says why, and says when the desk's scale shows a side
+/// (owner's decision of 10.12.2026).
+#[test]
+fn bias_none_says_why_and_that_the_scale_differs() {
+    let h = full_review_with(
+        1900.0,
+        2600.0,
+        serde_json::json!({"set": "Нет", "day": "Пн", "by": "skill", "alerts": "ok",
+            "why": "ES и NQ смотрят в разные стороны, без пары окно не торгую."}),
+    );
+    assert!(has(&h, "Почему «Нет»: ES и NQ смотрят в разные стороны"));
+    assert!(has(&h, "Шкала Desk показывает «вниз», в индикаторе «Нет»."));
+
+    let h = full_review_with(
+        1900.0,
+        2600.0,
+        serde_json::json!({"set": "Нет", "day": "Пн", "by": "skill", "alerts": "ok"}),
+    );
+    assert!(has(&h, "Почему «Нет», скилл не написал."));
+
+    let h = full_review(1900.0, 2600.0);
+    assert!(!has(&h, "Шкала Desk показывает"), "short and short agree");
+}
+
+/// The review on a wide and a narrow window, for the owner's eyes:
+/// `DESK_LAYOUT_PREVIEW=1 UPDATE_SNAPSHOTS=1 cargo test -p desk-ui layout_preview`.
+#[cfg(target_os = "linux")]
+#[test]
+fn layout_preview() {
+    if std::env::var_os("DESK_LAYOUT_PREVIEW").is_none() {
+        return;
+    }
+    let mut results = egui_kittest::SnapshotResults::new();
+    for (name, w, hgt) in [("wide", 1900.0, 2600.0), ("narrow", 800.0, 4600.0)] {
+        let mut h = full_review(w, hgt);
+        results.add(h.try_snapshot_options(format!("layout_{name}"), &snapshot_options()));
+    }
+}
+
+/// «Итог дня» as plan against fact (owner's request of 13.12.2026), with the
+/// skill's review of two trajectory plans laid in.
+fn day_result(width: f32, height: f32) -> Harness<'static, DeskApp> {
+    let date = "2026-09-14";
+    let plan = |key: &str, region: Region, ok_target: bool| {
+        let raw = serde_json::json!({
+            "date": date, "symbol": format!("{key}1!"), "run_at": "2026-09-14T09:34:00+03:00",
+            "summary": "IB Short до IB1",
+            "theses": [{"thesis": "POI-1 (Asia H)", "plan": "23410 к 10:15", "why": "снятие Asia H"}],
+            "review": {
+                "verdict": if ok_target { "по плану" } else { "частично по плану" },
+                "summary": "Сторона и первая точка отработали, цель взята на час раньше.",
+                "theses": [
+                    {"thesis": "Окно от IB", "plan": "Short до IB1", "fact": "Short, IB1 взят в 11:05", "ok": true},
+                    {"thesis": "POI-1 (Asia H)", "plan": "23410 к 10:15", "fact": "снят в 10:10, максимум 23404", "ok": true},
+                    {"thesis": "Размах сессии", "plan": "0.6 ADR", "fact": "0.9 ADR, ход ушёл дальше цели",
+                     "ok": ok_target,
+                     "tech": "Цель стояла на среднем ходе, а день был трендовый.",
+                     "action": "При тренде на D1 ставлю вторую цель на IB2."}
+                ]
+            }
+        });
+        (
+            region,
+            desk_core::ott::normalize_plan(&raw, date, key).unwrap(),
+        )
+    };
+    let mut snap = demo_snapshot(d(date));
+    let mut day = (**snap.day.as_ref().unwrap()).clone();
+    for (region, pl) in [
+        plan("FDAX", Region::Eu, false),
+        plan("ES", Region::Us, true),
+    ] {
+        let ott = desk_core::ott::build(vec![pl], date, region);
+        match region {
+            Region::Eu => day.eu.ott = ott,
+            Region::Us => day.us.ott = ott,
+        }
+    }
+    // The demo vault starts on this day: give the chart a month to draw.
+    let today = *day.accuracy.last().unwrap();
+    let mut month: Vec<_> = (1..=20u64)
+        .map(|i| desk_core::accuracy::AccuracyPoint {
+            date: today.date - chrono::Days::new(i + 2 * (i / 5)),
+            total: 62.0 + 22.0 * ((i * 7 % 11) as f64 / 10.0 - 0.5) - i as f64 * 0.6,
+            ..today
+        })
+        .collect();
+    month.reverse();
+    month.push(today);
+    day.accuracy = month;
+    snap.day = Some(Arc::new(day));
+    let ctx = egui::Context::default();
+    let clock = Clock::Fixed(parse_now(TODAY).unwrap());
+    let mut app = DeskApp::new(&ctx, clock, None, Some(demo_vault()));
+    app.set_snapshot(snap);
+    app.textures_mut().sync = true;
+    let s = app.screen_mut();
+    s.go(d(date));
+    s.win = Some(WindowId::Review);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_theme(Theme::Dark)
+        .with_context_setup(setup)
+        .build_ui_state(|ui, app: &mut DeskApp| app.draw(ui), app);
+    h.run();
+    h
+}
+
+#[test]
+fn day_result_lays_the_plan_over_the_fact() {
+    let h = day_result(1900.0, 2600.0);
+    for s in [
+        "Точность анализа",
+        "Почему так: что отработало",
+        "Сплошной указатель показывает факт, пунктирный показывает план.",
+        "Траектория ОТТ: план и факт",
+        "FDAX1!",
+        "ES1!",
+        "Размах сессии",
+        "Почему разошлись",
+        "При тренде на D1 ставлю вторую цель на IB2.",
+        "Отработало строк плана: 2 из 3.",
+    ] {
+        assert!(has(&h, s), "missing: {s}");
+    }
+    // The chart on top, the windows side by side, the trajectory under them.
+    let chart = rect_of(&h, "Точность анализа");
+    let args: Vec<egui::Rect> = h
+        .query_all_by_label("Почему так: что отработало")
+        .map(|n| n.rect())
+        .collect();
+    let ott = rect_of(&h, "Траектория ОТТ: план и факт");
+    assert_eq!(args.len(), 2);
+    assert!(chart.top() < args[0].top());
+    assert!((args[0].top() - args[1].top()).abs() < 1.0 && args[0].left() < args[1].left());
+    assert!(ott.top() > args[0].bottom());
+}
+
+/// `DESK_LAYOUT_PREVIEW=1 UPDATE_SNAPSHOTS=1 cargo test -p desk-ui day_result_preview`.
+#[cfg(target_os = "linux")]
+#[test]
+fn day_result_preview() {
+    if std::env::var_os("DESK_LAYOUT_PREVIEW").is_none() {
+        return;
+    }
+    let mut results = egui_kittest::SnapshotResults::new();
+    for (name, w, hgt) in [("wide", 1900.0, 3000.0), ("narrow", 800.0, 5200.0)] {
+        let mut h = day_result(w, hgt);
+        results.add(h.try_snapshot_options(format!("itog_{name}"), &snapshot_options()));
     }
 }

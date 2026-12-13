@@ -62,7 +62,7 @@ pub fn remember(ui: &mut Ui, p: &Palette, r: Option<&Remember>) {
                             line.push_str(" · ");
                             line.push_str(&it.ref_);
                         }
-                        kit::para(ui, txt(line, text::LG, p.fg));
+                        kit::para(ui, txt(line, text::BASE, p.fg));
                         if !it.why.is_empty() {
                             kit::para(ui, txt(&it.why, text::SM, p.fg_muted));
                         }

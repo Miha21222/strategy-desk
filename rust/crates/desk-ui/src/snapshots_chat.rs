@@ -24,8 +24,8 @@ const ASK_ID: &str = "a-1";
 /// An answer with everything the renderer knows.
 const ANSWER: &str = "## Что сейчас\n\nЕвропа открылась **выше** вчерашнего VAH, \
 премаркет снял *ночной* максимум. Уровень `15 230` держится.\n\n\
-1. Первый тест VAH — смотреть реакцию.\n2. Пробой ночного минимума отменяет лонг.\n\n\
-| Фактор | Сторона | Вес |\n|---|---|---|\n| bias_a | лонг | 18 % |\n| night_sweep | шорт | 9 % |\n\n\
+1. Первый тест VAH — смотреть реакцию.\n2. Пробой PRE L отменяет Long.\n\n\
+| Довод | Сторона | Доля |\n|---|---|---|\n| bias_a | Long | 18 % |\n| night_sweep | Short | 9 % |\n\n\
 ```bash\npython indices-kb/tools/scale.py review eu 2026-10-26\n```\n\n> Помни: в первые 15 минут не входить.\n\nСобираю итог";
 
 fn at(h: u32, m: u32) -> chrono::DateTime<Utc> {

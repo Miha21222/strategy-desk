@@ -32,9 +32,9 @@ pub mod radius {
 pub mod text {
     pub const XS: f32 = 11.0;
     pub const SM: f32 = 12.0;
-    pub const MD: f32 = 13.0;
-    pub const BASE: f32 = 14.0;
-    pub const LG: f32 = 15.0;
+    pub const MD: f32 = 13.5;
+    pub const BASE: f32 = 14.5;
+    pub const LG: f32 = 16.5;
     pub const HEADING: f32 = 18.0;
     pub const TITLE: f32 = 22.0;
     /// `.gauge-value`.

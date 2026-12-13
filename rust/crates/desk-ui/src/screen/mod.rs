@@ -7,9 +7,11 @@
 //! tiles pick the window.
 
 pub mod gating;
+pub mod hints;
 pub mod kit;
 pub mod memory;
 pub mod ott;
+pub mod planfact;
 pub mod region;
 pub mod review;
 pub mod shots;
@@ -234,7 +236,33 @@ pub fn show(
         // «Сначала человек»: the agent's words wait for the owner's read too.
         withheld: day.is_some_and(|d| visibility(active, d, clock_now, st.peek).withheld),
     };
-    agent_strip(ui, &p, st, &strip, chat, &mut events);
+    // Owner's layout of 13.12.2026: «Обзор готов» and «Твой взгляд» share one
+    // line when the owner's read is on screen and there is room.
+    let said_region = window_region(active).filter(|r| {
+        day.is_some_and(|d| {
+            region::shows_said_slot(d, *r, visibility(active, d, clock_now, st.peek))
+        })
+    });
+    let mut said_drawn = false;
+    let mut chat = Some(chat);
+    match (said_region, day) {
+        (Some(r), Some(d)) => kit::grid2_cells(ui, |ui, i| {
+            // «Твой взгляд» on the left (owner, 13.12.2026 18:37).
+            if i == 1 {
+                if let Some(chat) = chat.take() {
+                    agent_strip(ui, &p, st, &strip, chat, &mut events);
+                }
+            } else {
+                region::said(ui, &p, d, r);
+                said_drawn = true;
+            }
+        }),
+        _ => {
+            if let Some(chat) = chat.take() {
+                agent_strip(ui, &p, st, &strip, chat, &mut events);
+            }
+        }
+    }
 
     let Some(day) = day else {
         ui.add_space(space::S8);
@@ -251,6 +279,7 @@ pub fn show(
                 region,
                 vis: visibility(active, day, clock_now, st.peek),
                 busy,
+                said_drawn,
             };
             match region::show(ui, &cx, &mut st.region, tex, snap, out) {
                 RegionAction::Peek => st.peek = Some(active),
@@ -273,6 +302,9 @@ pub fn show(
             match review::show(ui, &cx, &mut st.answers, tex, snap, out) {
                 ReviewAction::OpenShot(r, i) => {
                     st.lightbox = Some(Lightbox::new(format!("review-{}", r.as_str()), i))
+                }
+                ReviewAction::OpenOttShot(r, i) => {
+                    st.lightbox = Some(Lightbox::new(format!("ott-{}", r.as_str()), i))
                 }
                 ReviewAction::OpenNote(n) => events.push(ScreenEvent::OpenNote(n)),
                 ReviewAction::None => {}
@@ -699,6 +731,8 @@ fn agent_strip(
         _ if streaming => t("macro.agentBusy").to_owned(),
         WindowState::Partial => t(&format!("macro.agentPartial.{}", active.as_str())).to_owned(),
         _ if has => t("macro.agentDone").to_owned(),
+        // A weekend has no windows: nothing comes by itself.
+        _ if !desk_core::schedule::is_trading_day(date) => t("desk.weekend").to_owned(),
         _ => window_text(
             &format!("macro.agentIdle.{}", active.as_str()),
             active,
@@ -727,8 +761,9 @@ fn agent_strip(
         .inner_margin(Margin::symmetric(space::S6 as i8, space::S4 as i8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            // The buttons first, from the right; the title wraps in what is
+            // left (on a narrow window the button used to cover its end).
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(bold(&title, text::BASE, p.fg)).wrap());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(m) = macro_chat {
                         if kit::link(ui, p, t("macro.toChat")).clicked() {
@@ -760,6 +795,12 @@ fn agent_strip(
                     if confirm {
                         ui.label(txt(t("macro.rerunCost"), text::SM, p.fg_muted));
                     }
+                    ui.with_layout(
+                        egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
+                        |ui| {
+                            ui.add(egui::Label::new(bold(&title, text::BASE, p.fg)).wrap());
+                        },
+                    );
                 });
             });
             // While the review is being written (and after), the agent's last

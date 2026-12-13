@@ -268,7 +268,7 @@ fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
     {
         let ui = h.state_mut().report_ui_mut();
         ui.subject = "Шкала не обновилась".into();
-        ui.body = "После 09:30 стрелка стояла на месте".into();
+        ui.body = "После 09:30 шкала стояла на месте".into();
     }
     h.run();
     h.get_by_role_and_label(Role::Button, "Отправить").click();
@@ -300,7 +300,10 @@ fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
     h.state_mut().help_mut().sync = true;
     h.state_mut().chat_mut().page = Page::Help;
     h.run();
-    h.get_by_role_and_label(Role::Button, "Сообщить об ошибке")
+    // The first one: the contents below link to the section of the same name.
+    h.query_all_by_role_and_label(Role::Button, "Сообщить об ошибке")
+        .next()
+        .expect("the top bar's button")
         .click();
     h.run();
     assert!(h.state_mut().report_ui_mut().open);
