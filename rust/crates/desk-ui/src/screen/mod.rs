@@ -246,7 +246,8 @@ pub fn show(
     let mut chat = Some(chat);
     match (said_region, day) {
         (Some(r), Some(d)) => kit::grid2_cells(ui, |ui, i| {
-            if i == 0 {
+            // «Твой взгляд» on the left (owner, 13.12.2026 18:37).
+            if i == 1 {
                 if let Some(chat) = chat.take() {
                     agent_strip(ui, &p, st, &strip, chat, &mut events);
                 }

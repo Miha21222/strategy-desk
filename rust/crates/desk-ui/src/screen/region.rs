@@ -264,28 +264,27 @@ pub fn show(
         .as_ref()
         .is_some_and(|r| !r.items.is_empty());
     let has_drift = snap_r.drift.as_ref().is_some_and(|d| !d.signals.is_empty());
-    if has_remember {
-        // The pair stays a pair (owner, 13.12.2026): with nothing changed
-        // «Что изменилось» says so instead of giving its half away.
-        kit::grid2_cells(ui, |ui, i| {
+    // Owner's order of 13.12.2026 18:37: «Сегодня помни» and «Решение на окно»
+    // share a row, «Что изменилось» follows over the whole width (and only
+    // when something did change).
+    let decision = snap_r.verdict.as_deref().and_then(|v| v.card.as_ref());
+    match (has_remember, decision) {
+        (true, Some(c)) => kit::grid2_cells(ui, |ui, i| {
             if i == 0 {
                 super::memory::remember(ui, p, snap_r.remember.as_ref());
-            } else if has_drift {
-                super::memory::drift(ui, p, snap_r.drift.as_ref());
             } else {
-                kit::card(ui, p, Some(t("macro.driftTitle")), CardKind::Memo, |ui| {
-                    kit::para(ui, txt(t("desk.noDrift"), text::BASE, p.fg_muted));
-                });
+                decision_card(ui, p, c);
             }
-        });
-    } else {
-        super::memory::remember(ui, p, snap_r.remember.as_ref());
-        super::memory::drift(ui, p, snap_r.drift.as_ref());
+        }),
+        (_, c) => {
+            super::memory::remember(ui, p, snap_r.remember.as_ref());
+            if let Some(c) = c {
+                decision_card(ui, p, c);
+            }
+        }
     }
-    // The trader's decision first (owner's decision of 09.12.2026): where,
-    // how, plan B and the cancel line, before the gauge and the background.
-    if let Some(c) = snap_r.verdict.as_deref().and_then(|v| v.card.as_ref()) {
-        decision_card(ui, p, c);
+    if has_drift {
+        super::memory::drift(ui, p, snap_r.drift.as_ref());
     }
 
     let split = scale.map(|s| split_factors(&s.factors));
@@ -707,7 +706,6 @@ fn factor_name(f: &ScaleFactor) -> &str {
 /// in one folded line: never hidden (owner rule), never in the way.
 /// The arguments for long and for short, the silent factors and the hint.
 fn why_body(ui: &mut Ui, cx: &RegionCtx<'_>, sp: &FactorSplit<'_>, open: &mut Option<String>) {
-    let p = cx.p;
     {
         kit::columns_or_stack(ui, 2, 300.0, |i, ui| {
             if i == 0 {
@@ -716,19 +714,6 @@ fn why_body(ui: &mut Ui, cx: &RegionCtx<'_>, sp: &FactorSplit<'_>, open: &mut Op
                 why_column(ui, cx, false, &sp.short, open);
             }
         });
-        if !sp.silent.is_empty() {
-            let names: Vec<&str> = sp
-                .silent
-                .iter()
-                .map(|f| factor_label(cx.day, cx.region, f))
-                .collect();
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = space::S3;
-                ui.label(bold(t("desk.silent"), text::SM, p.fg_muted));
-                ui.add(egui::Label::new(txt(names.join(", "), text::SM, p.fg_muted)).wrap());
-            });
-        }
-        kit::para(ui, txt(t("macro.whyHint"), text::SM, p.fg_muted));
     }
 }
 

@@ -245,7 +245,7 @@ fn arg_row(
         let (mark, c) = match hit {
             Some("1") => ("✓", p.ok),
             Some("0") => ("✗", p.err),
-            _ => ("·", p.fg_muted),
+            _ => ("", p.fg_muted),
         };
         ui.add_sized([14.0, 18.0], egui::Label::new(bold(mark, text::BASE, c)));
         ui.add_sized(
@@ -310,18 +310,41 @@ fn args(ui: &mut Ui, p: &Palette, day: &Day, region: Region, rv: &ReviewRegion) 
             (rows("LONG"), rows("SHORT"))
         }
     };
+    let dir = rv.facts.as_ref().and_then(|f| f.dir.as_deref());
     kit::columns_or_stack(ui, 2, 280.0, |i, ui| {
         let (list, color, k) = if i == 0 {
             (&long, p.ok, "macro.forLongTitle")
         } else {
             (&short, p.err, "macro.forShortTitle")
         };
-        ui.label(bold(t(k), text::MD, color));
+        // The side is judged once, in its head (owner, 13.12.2026: a tick on
+        // every row of a side says nothing). A row keeps its own mark only
+        // when the review scored it differently from its side.
+        let side = if i == 0 { "LONG" } else { "SHORT" };
+        let side_hit = match dir {
+            Some(d) if d == side => Some("1"),
+            Some("LONG" | "SHORT") => Some("0"),
+            _ => None,
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S3;
+            ui.label(bold(t(k), text::MD, color));
+            match side_hit {
+                Some("1") => {
+                    ui.label(txt(t("desk.pf.sideRight"), text::SM, p.ok));
+                }
+                Some(_) => {
+                    ui.label(txt(t("desk.pf.sideWrong"), text::SM, p.fg_muted));
+                }
+                None => {}
+            }
+        });
         if list.is_empty() {
             ui.label(txt(t("macro.noneSide"), text::MD, p.fg_muted));
         }
         for (hit, share, why, name) in list {
-            arg_row(ui, p, color, hit.as_deref(), *share, why, name);
+            let own = hit.as_deref().filter(|h| Some(*h) != side_hit);
+            arg_row(ui, p, color, own, *share, why, name);
         }
     });
     kit::para(ui, txt(t("desk.pf.argsHint"), text::SM, p.fg_muted));
@@ -370,7 +393,7 @@ pub fn ott_card(
             ui.add_space(space::S4);
         }
         let (region, ott, plan) = plans[tab];
-        kit::split2(ui, 0.5, 340.0, 340.0, |ui, i, _| {
+        kit::split2(ui, 0.42, 340.0, 420.0, |ui, i, _| {
             if i == 0 {
                 if let Some(k) = picture(ui, p, ott, plan, tex, snap, out) {
                     open = Some((region, k));
@@ -422,10 +445,13 @@ fn plan_fact(ui: &mut Ui, p: &Palette, plan: &OttPlan) {
     }
     if !rv.theses.is_empty() {
         // Three text columns share the row; the mark keeps its own 20 px.
-        let w = ((ui.available_width() - 20.0 - 3.0 * space::S6) / 3.0).max(90.0);
+        // The fact is the longest text: it gets half of the row.
+        let free = (ui.available_width() - 20.0 - 3.0 * space::S5).max(270.0);
+        let widths = [free * 0.2, free * 0.3, free * 0.5];
         egui::Grid::new(("planfact-theses", &plan.key))
             .num_columns(4)
-            .spacing([space::S6, space::S3])
+            .striped(true)
+            .spacing([space::S5, space::S2])
             .show(ui, |ui| {
                 ui.label("");
                 for k in ["desk.pf.colPoint", "desk.pf.colPlan", "desk.pf.colFact"] {
@@ -439,8 +465,14 @@ fn plan_fact(ui: &mut Ui, p: &Palette, plan: &OttPlan) {
                         None => ("·", p.fg_muted),
                     };
                     ui.label(bold(mark, text::BASE, c));
-                    for (s, color) in [(&x.thesis, p.fg), (&x.plan, p.fg_muted), (&x.fact, p.fg)] {
+                    for (k, (s, color)) in
+                        [(&x.thesis, p.fg), (&x.plan, p.fg_muted), (&x.fact, p.fg)]
+                            .into_iter()
+                            .enumerate()
+                    {
                         ui.scope(|ui| {
+                            let w = widths[k];
+                            ui.set_min_width(w);
                             ui.set_max_width(w);
                             ui.add(egui::Label::new(txt(s, text::MD, color)).wrap());
                         });

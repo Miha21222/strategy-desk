@@ -6,7 +6,7 @@
 
 use desk_app::tasks::TaskId;
 use desk_app::{Command, Snapshot};
-use desk_core::ott::{Ott, OttIb, OttIndicator, OttOutcome, OttPlan};
+use desk_core::ott::{Ott, OttIb, OttIndicator, OttPlan};
 use desk_core::vault::{HumanSide, Region};
 use eframe::egui::{self, Ui};
 
@@ -154,9 +154,6 @@ fn plan_body(
     }
     if let Some(ind) = &plan.indicator {
         indicator(ui, p, ind, desk_side);
-    }
-    if let Some(o) = &plan.outcome {
-        outcome(ui, p, o, &plan.path_verdict);
     }
     if !plan.run_at.is_empty() {
         ui.label(txt(
@@ -360,52 +357,6 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<Hum
         kit::para(
             ui,
             txt(tf("desk.ott.ban", &[("b", &ind.ban)]), text::SM, p.fg_muted),
-        );
-    }
-}
-
-fn outcome(ui: &mut Ui, p: &Palette, o: &OttOutcome, path_verdict: &str) {
-    kit::sub(ui, p, t("desk.ott.outcome"));
-    let (label, tone) = match o.outcome.as_str() {
-        "win" => (t("desk.ott.out.win"), Tone::Good),
-        "be" => (t("desk.ott.out.be"), Tone::Neutral),
-        "loss" => (t("desk.ott.out.loss"), Tone::Bad),
-        "missed" => (t("desk.ott.out.missed"), Tone::Warn),
-        "skip_ok" => (t("desk.ott.out.skip_ok"), Tone::Good),
-        other => (other, Tone::Neutral),
-    };
-    ui.horizontal_wrapped(|ui| {
-        kit::chip(ui, p, label, tone, text::SM);
-        if let Some(r) = o.r {
-            ui.label(txt(format!("{r:+.1} R"), text::MD, p.fg));
-        }
-        if let Some(r) = o.potential_r {
-            ui.label(txt(
-                tf("desk.ott.potential", &[("r", &format!("{r:.1}"))]),
-                text::SM,
-                p.fg_muted,
-            ));
-        }
-    });
-    let mut lines: Vec<String> = Vec::new();
-    if !o.dead_rule.is_empty() {
-        lines.push(tf("desk.ott.deadRule", &[("r", &o.dead_rule)]));
-    }
-    lines.extend(o.causes.iter().map(|c| {
-        if c.kind.is_empty() {
-            c.text.clone()
-        } else {
-            format!("{}: {}", c.kind, c.text)
-        }
-    }));
-    if !path_verdict.is_empty() {
-        lines.push(tf("desk.ott.pathVerdict", &[("v", &path_verdict)]));
-    }
-    kit::bullets(ui, p, &lines, text::SM);
-    if !o.lesson.is_empty() {
-        kit::para(
-            ui,
-            txt(tf("desk.ott.lesson", &[("l", &o.lesson)]), text::SM, p.fg),
         );
     }
 }

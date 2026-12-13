@@ -271,9 +271,10 @@ fn peek_opens_the_review_and_marks_the_answer() {
         assert!(has(&h, s), "missing after peek: {s}");
     }
     assert!(!has(&h, "Показать обзор без ответа"));
-    // US has no drift signals: «Что изменилось» keeps its half of the pair
-    // and says so (owner's layout of 13.12.2026).
-    assert!(has(&h, "С прошлого обзора ничего не изменилось."));
+    // US has no drift signals: no empty «Что изменилось» frame.
+    assert!(!has(&h, "Что изменилось"));
+    // «Исход окна» left the window's review (owner, 13.12.2026 18:37).
+    assert!(!has(&h, "ИСХОД ОКНА"));
     // The evening tile stays hidden while Europe is unanswered.
     assert!(has(&h, "после твоего взгляда"));
     h.get_by_label("вниз").click();
@@ -332,10 +333,12 @@ fn said_day_shows_read_memory_and_every_factor() {
     }
     assert!(!has(&h, "Сначала твой взгляд"));
     // Owner rule (TZ item 6): every factor that voted is listed in «Почему так».
+    // The silent ones left the block on 13.12.2026 (they stay in «Подробнее»).
+    assert!(!has(&h, "молчат:"));
     let day = demo_snapshot(d("2026-09-14")).day.unwrap();
     let scale = day.eu.scale.as_deref().unwrap();
     let split = desk_core::gauge::split_factors(&scale.factors);
-    for f in split.long.iter().chain(&split.short).chain(&split.silent) {
+    for f in split.long.iter().chain(&split.short) {
         // The tag is the config's current name, else the file's.
         let id = f.id.as_deref().unwrap();
         let name = day.factor_name_in(Region::Eu, id).unwrap();
@@ -346,9 +349,6 @@ fn said_day_shows_read_memory_and_every_factor() {
         if let Some(why) = f.why.as_deref().filter(|w| !w.is_empty()) {
             assert!(has(&h, why), "thesis missing: {why}");
         }
-    }
-    if !split.silent.is_empty() {
-        assert!(has(&h, "молчат:"));
     }
     // Silent factors are names only in the folded line: their `why` («… ·
     // молчит», or the old «сегодня молчит: …») and no «молчит» badge.
@@ -716,9 +716,6 @@ fn ott_card_shows_the_skill_plan() {
         "выше 7293",
         "ИНДИКАТОР IB SETUPS",
         "не созданы, запусти «IB Setups - алерты.cmd»",
-        "ИСХОД ОКНА",
-        "сделки не было, и это верно",
-        "Траектория: по плану",
     ] {
         assert!(has(&h, s), "missing in the ОТТ card: {s}");
     }
@@ -807,18 +804,20 @@ fn rect_of(h: &Harness<'_, DeskApp>, s: &str) -> egui::Rect {
 #[test]
 fn wide_review_pairs_the_bars_and_stacks_the_blocks() {
     let h = full_review(1900.0, 2600.0);
-    // «Обзор готов» | «Твой взгляд», «Сегодня помни» | «Что изменилось».
+    // «Твой взгляд» | «Обзор готов», «Сегодня помни» | «Решение на окно»,
+    // then «Что изменилось» (owner, 13.12.2026 18:37).
     let (done, said) = (rect_of(&h, "Обзор готов"), rect_of(&h, "Твой взгляд:"));
-    assert!((done.center().y - said.center().y).abs() < 12.0 && said.left() > done.right());
+    assert!((done.center().y - said.center().y).abs() < 12.0 && said.right() < done.left());
     let (rem, drift) = (rect_of(&h, "Сегодня помни"), rect_of(&h, "Что изменилось"));
-    assert!((rem.top() - drift.top()).abs() < 2.0 && drift.left() > rem.right());
-    // One block: the gauge on the left, the arguments on the right.
     let card = rect_of(&h, "Решение на окно");
+    assert!((rem.top() - card.top()).abs() < 2.0 && card.left() > rem.right());
+    assert!(drift.top() > rem.bottom() && (drift.left() - rem.left()).abs() < 2.0);
+    // One block: the gauge on the left, the arguments on the right.
     let gauge = rect_of(&h, "Куда смотрит рынок");
     let head = rect_of(&h, "Всё указывает вниз. Ищем Short.");
     let why = rect_of(&h, "Почему так");
     assert!(
-        card.bottom() < gauge.top(),
+        card.bottom() < gauge.top() && drift.bottom() < gauge.top(),
         "the decision card stays on top"
     );
     assert!(why.left() > head.right(), "arguments right of the gauge");
@@ -840,7 +839,7 @@ fn wide_review_pairs_the_bars_and_stacks_the_blocks() {
 fn narrow_window_stacks_the_review_in_one_column() {
     let h = full_review(800.0, 4600.0);
     let (done, said) = (rect_of(&h, "Обзор готов"), rect_of(&h, "Твой взгляд:"));
-    assert!(said.top() > done.bottom());
+    assert!(done.top() > said.bottom());
     let (rem, drift) = (rect_of(&h, "Сегодня помни"), rect_of(&h, "Что изменилось"));
     assert!(drift.top() > rem.bottom());
     let gauge = rect_of(&h, "Куда смотрит рынок");

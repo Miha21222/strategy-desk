@@ -902,6 +902,7 @@ impl eframe::App for DeskApp {
             crate::perf::trace::mark("first_update_begin");
         }
         self.draw(ui);
+        pointing_hand(ui.ctx());
         if first {
             crate::perf::trace::mark("first_update_end");
         }
@@ -1329,5 +1330,23 @@ mod icon_tests {
         let icon = super::window_icon();
         assert_eq!((icon.width, icon.height), (64, 64));
         assert_eq!(icon.rgba.len(), 64 * 64 * 4);
+    }
+}
+
+/// Everything that takes a click shows the hand (owner, 13.12.2026): egui's
+/// own `interact_cursor` covers buttons only, the desk also has clickable
+/// rows, pills and pictures. A widget that also drags (a text field, a
+/// slider, a window's title) keeps its own cursor.
+fn pointing_hand(ctx: &egui::Context) {
+    let over = ctx.viewport(|vp| {
+        vp.interact_widgets.hovered.iter().any(|id| {
+            vp.this_pass
+                .widgets
+                .get(*id)
+                .is_some_and(|w| w.enabled && w.sense.senses_click() && !w.sense.senses_drag())
+        })
+    });
+    if over && ctx.output(|o| o.cursor_icon) == egui::CursorIcon::Default {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
 }

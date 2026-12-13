@@ -8,7 +8,7 @@ use desk_app::{Command, Snapshot};
 use desk_core::normalize::human_hit;
 use desk_core::vault::{
     ByRule, DayAnswerRegion, DayAnswerRegions, DayAnswers, HumanRead, ReviewAgentRegion,
-    ReviewRegion, Shots, TradeTaken,
+    ReviewRegion, TradeTaken,
 };
 use desk_core::zones::{zone_of, ZoneKey};
 use desk_core::{Day, Region};
@@ -16,7 +16,7 @@ use eframe::egui::{self, Ui};
 
 use super::kit::{self, bold, txt, CardKind, Tone};
 use super::region::{human_side_key, more_frame, no_data};
-use super::shots::{self, ShotTextures};
+use super::shots::ShotTextures;
 use crate::gauge::zone_label;
 use crate::i18n::{t, tf};
 use crate::theme::{space, text, Palette};
@@ -179,22 +179,13 @@ pub fn show(
     kit::grid2_cells(ui, |ui, i| {
         let r = REGIONS[i];
         let rv = mech.and_then(|m| m.regions.get(r));
-        let reflection = agent.and_then(|a| a.regions.get(r));
-        let shots = match r {
-            Region::Eu => day.review.shots.eu.as_ref(),
-            Region::Us => day.review.shots.us.as_ref(),
-        };
         let human = day.region(r).human.as_ref();
         let answer = answers.and_then(|a| region_answer(&a.regions, r));
         let acc = today.and_then(|a| match r {
             Region::Eu => a.eu,
             Region::Us => a.us,
         });
-        if let Some(k) = region_card(
-            ui, p, r, rv, reflection, day, acc, shots, human, answer, cx.past, tex, snap, out,
-        ) {
-            action = ReviewAction::OpenShot(r, k);
-        }
+        region_card(ui, p, r, rv, day, acc, human, answer, cx.past);
     });
     if let Some((r, k)) = super::planfact::ott_card(ui, p, day, tex, snap, out) {
         action = ReviewAction::OpenOttShot(r, k);
@@ -217,6 +208,11 @@ pub fn show(
         t("macro.moreReview"),
         egui::Id::NULL.with("more-review"),
         |ui| {
+            for r in REGIONS {
+                if let Some(x) = agent.and_then(|a| a.regions.get(r)) {
+                    reflection_card(ui, p, r, x);
+                }
+            }
             for r in REGIONS {
                 factor_hits(ui, p, r, mech.and_then(|m| m.regions.get(r)), day);
             }
@@ -380,23 +376,18 @@ fn region_card(
     p: &Palette,
     region: Region,
     rv: Option<&ReviewRegion>,
-    reflection: Option<&ReviewAgentRegion>,
     day: &Day,
     acc: Option<desk_core::accuracy::WindowAccuracy>,
-    shots: Option<&Shots>,
     human: Option<&HumanRead>,
     answer: Option<&DayAnswerRegion>,
     past: bool,
-    tex: &mut ShotTextures,
-    snap: &Snapshot,
-    out: &mut Vec<Command>,
-) -> Option<usize> {
+) {
     let title = t(&format!("macro.window.{}", region.as_str())).to_owned();
     let Some(rv) = rv.filter(|rv| rv.missing.as_deref().is_none_or(str::is_empty)) else {
         kit::card(ui, p, Some(&title), CardKind::Plain, |ui| {
             ui.label(txt(t("macro.noReviewRegion"), text::BASE, p.fg_muted));
         });
-        return None;
+        return;
     };
     let zones = &day.zones;
     let facts = rv.facts.clone().unwrap_or_default();
@@ -416,7 +407,6 @@ fn region_card(
     } else {
         title
     };
-    let mut open = None;
     let extra = |ui: &mut Ui| {
         if let Some(a) = acc {
             ui.label(txt(
@@ -461,28 +451,27 @@ fn region_card(
             scale_hit,
             plan,
         );
-        open = shots::inline(ui, p, tex, snap, shots, out);
-        match reflection {
-            Some(r) => {
-                for (k, v) in [
-                    ("macro.worked", &r.what_worked),
-                    ("macro.failed", &r.what_failed),
-                    ("macro.whoRight", &r.discussion),
-                ] {
-                    if let Some(v) = v {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(bold(t(k), text::MD, p.fg));
-                            ui.add(egui::Label::new(txt(v, text::MD, p.fg)).wrap());
-                        });
-                    }
-                }
-            }
-            None => {
-                ui.label(txt(t("macro.noReflection"), text::BASE, p.fg_muted));
+    });
+}
+
+/// The agent's own words on a window («получилось», «не получилось», «кто был
+/// прав»): under «Подробнее» since 13.12.2026, the card keeps plan against fact.
+fn reflection_card(ui: &mut Ui, p: &Palette, region: Region, r: &ReviewAgentRegion) {
+    let title = t(&format!("macro.window.{}", region.as_str())).to_owned();
+    kit::card(ui, p, Some(&title), CardKind::Plain, |ui| {
+        for (k, v) in [
+            ("macro.worked", &r.what_worked),
+            ("macro.failed", &r.what_failed),
+            ("macro.whoRight", &r.discussion),
+        ] {
+            if let Some(v) = v {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(bold(t(k), text::MD, p.fg));
+                    ui.add(egui::Label::new(txt(v, text::MD, p.fg)).wrap());
+                });
             }
         }
     });
-    open
 }
 
 /// «Кто был прав»: the owner's read, the scale, the plan, each scored against the window.
