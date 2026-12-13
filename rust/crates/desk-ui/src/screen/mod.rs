@@ -7,6 +7,7 @@
 //! tiles pick the window.
 
 pub mod gating;
+pub mod hints;
 pub mod kit;
 pub mod memory;
 pub mod ott;

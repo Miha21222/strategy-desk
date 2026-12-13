@@ -549,6 +549,12 @@ impl DeskApp {
 
     /// The whole window; public so the kittest harness can drive it.
     pub fn draw(&mut self, ui: &mut Ui) {
+        if let Some(section) = screen::hints::take_jump(ui.ctx()) {
+            // «Подробнее в справке» of a block's «?», pressed on the last frame.
+            self.help.jump_to(section);
+            self.chat.page = Page::Help;
+            ui.ctx().request_repaint();
+        }
         let p = Palette::of(ui);
         let mut actions = Vec::new();
         let mut conn_actions = Vec::new();

@@ -340,7 +340,13 @@ pub fn show(
                             news_body(ui, p, snap_r);
                         }
                     } else {
-                        ui.label(bold(t("macro.whyTitle"), text::BASE, p.fg));
+                        ui.horizontal(|ui| {
+                            let title = t("macro.whyTitle");
+                            ui.label(bold(title, text::BASE, p.fg));
+                            if let Some((hint, sec)) = super::hints::for_title(title) {
+                                super::hints::button(ui, p, title, hint, sec);
+                            }
+                        });
                         why_body(ui, cx, sp, &mut st.factor);
                     }
                 }),

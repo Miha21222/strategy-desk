@@ -187,6 +187,14 @@ impl Default for HelpImages {
 }
 
 impl HelpImages {
+    /// Open the page at a `## ` section (the «?» of a block asks for it).
+    pub fn jump_to(&mut self, title: &str) {
+        if let Some(i) = guide().iter().position(|s| s.title == title) {
+            self.jump = Some(i);
+            self.current = i;
+        }
+    }
+
     /// The page was left: textures and pending decodes go.
     pub fn release(&mut self) {
         if !self.map.is_empty() {
@@ -383,7 +391,7 @@ fn body_scroll(ui: &mut Ui, p: &Palette, secs: &[Section], imgs: &mut HelpImages
                 current = Some(i);
             }
             let title = (!sec.title.is_empty()).then_some(sec.title.as_str());
-            kit::card(ui, p, title, kit::CardKind::Plain, |ui| {
+            kit::card(ui, p, title, kit::CardKind::Doc, |ui| {
                 ui.spacing_mut().item_spacing.y = space::S6;
                 for seg in &sec.segs {
                     match seg {

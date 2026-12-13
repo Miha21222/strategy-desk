@@ -52,6 +52,8 @@ pub enum CardKind {
     Ask,
     /// `.card.memo`: the memory cards, a quieter head.
     Memo,
+    /// A section of «Справка»: plain, and never with a «?» of its own.
+    Doc,
 }
 
 /// `.card` with an optional `.card-head`; `extra` paints on the right of the head.
@@ -109,6 +111,11 @@ pub fn card_ex<R>(
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             ui.label(bold(title, text::LG, p.fg));
+                            if kind != CardKind::Doc {
+                                if let Some((hint, sec)) = super::hints::for_title(title) {
+                                    super::hints::button(ui, p, title, hint, sec);
+                                }
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), extra);
                         });
                     })
