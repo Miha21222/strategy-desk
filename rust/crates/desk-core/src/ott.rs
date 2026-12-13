@@ -98,6 +98,41 @@ pub struct OttThesis {
     pub why: String,
 }
 
+/// One line of the evening's «план − факт» table (`review.theses`, §9 п. 9).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OttReviewThesis {
+    pub thesis: String,
+    pub plan: String,
+    pub fact: String,
+    pub delta: String,
+    /// Whether the line of the plan held; `None` when the skill did not say.
+    pub ok: Option<bool>,
+    /// Why they parted: the technical and the macro cause.
+    pub tech: String,
+    pub macro_why: String,
+    /// What changes in the next plan.
+    pub action: String,
+}
+
+/// The skill's review of its own plan (`review`, §9): plan against fact.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OttReview {
+    pub summary: String,
+    pub theses: Vec<OttReviewThesis>,
+    pub lessons: Vec<String>,
+    /// Vault-relative PNG: the plan with the fact drawn over it in blue.
+    pub image: Option<String>,
+}
+
+impl OttReview {
+    /// Lines of the plan the skill scored, and how many of them held.
+    pub fn held(&self) -> (usize, usize) {
+        let scored = self.theses.iter().filter(|t| t.ok.is_some()).count();
+        let ok = self.theses.iter().filter(|t| t.ok == Some(true)).count();
+        (ok, scored)
+    }
+}
+
 /// One instrument's plan of the window.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OttPlan {
@@ -122,6 +157,9 @@ pub struct OttPlan {
     pub outcome: Option<OttOutcome>,
     /// The path verdict of the review (`review.verdict`): по плану / частично / не по плану.
     pub path_verdict: String,
+    /// The evening's plan-against-fact table, when the skill has reviewed the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<OttReview>,
     /// A test run (`test: true`): shown, marked as a test.
     pub test: bool,
 }
@@ -264,6 +302,46 @@ fn image(m: &Map<String, Value>) -> Option<String> {
     crate::names::is_shot_path(&p).then_some(p)
 }
 
+/// `review.image_path`, else the place §9 п. 4 puts the picture of the fact.
+fn review_image(m: &Map<String, Value>, ds: &str, key: &str) -> Option<String> {
+    image(m).or_else(|| {
+        let p = format!("indices-kb/shots/{ds}/ott/{key}_H1_review.png");
+        crate::names::is_shot_path(&p).then_some(p)
+    })
+}
+
+fn review(m: &Map<String, Value>, ds: &str, key: &str) -> Option<OttReview> {
+    let r = OttReview {
+        summary: s(m, "summary"),
+        theses: m
+            .get("theses")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .map(|t| OttReviewThesis {
+                thesis: s(t, "thesis"),
+                plan: s(t, "plan"),
+                fact: s(t, "fact"),
+                delta: s(t, "delta"),
+                ok: t.get("ok").and_then(Value::as_bool),
+                tech: s(t, "tech"),
+                macro_why: s(t, "macro"),
+                action: s(t, "action"),
+            })
+            .filter(|t| !t.thesis.is_empty())
+            .collect(),
+        lessons: strings(m, "lessons"),
+        image: review_image(m, ds, key),
+    };
+    (!r.summary.is_empty() || !r.theses.is_empty()).then_some(r)
+}
+
+/// The name of an instrument's picture of the fact in [`Ott::shots`].
+pub fn review_shot_name(key: &str) -> String {
+    format!("{key}:review")
+}
+
 /// One `ott_<D>_<key>.json`. `None` when it is not an object or is another day's.
 pub fn normalize_plan(raw: &Value, ds: &str, key: &str) -> Option<OttPlan> {
     let m = raw.as_object()?;
@@ -307,24 +385,36 @@ pub fn normalize_plan(raw: &Value, ds: &str, key: &str) -> Option<OttPlan> {
         indicator: obj(m, "indicator").map(indicator),
         outcome: review.and_then(|r| obj(r, "window")).and_then(outcome),
         path_verdict: review.map(|r| s(r, "verdict")).unwrap_or_default(),
+        review: review.and_then(|r| self::review(r, ds, key)),
         test: m.get("test").and_then(Value::as_bool).unwrap_or(false),
     })
 }
 
 /// The window's plans (in the skill's order) and their pictures.
 pub fn build(plans: Vec<OttPlan>, ds: &str, region: Region) -> Ott {
+    let shot = |name: String, title: String, path: &String| MacroShot {
+        name,
+        tf: "H1".into(),
+        title,
+        path: path.clone(),
+        verify_ok: None,
+        legend: Vec::new(),
+    };
+    // Plans first, in the skill's order; the pictures of the fact after them.
     let list: Vec<MacroShot> = plans
         .iter()
         .filter_map(|p| {
-            p.image.as_ref().map(|path| MacroShot {
-                name: p.key.clone(),
-                tf: "H1".into(),
-                title: format!("{} · план", p.symbol),
-                path: path.clone(),
-                verify_ok: None,
-                legend: Vec::new(),
-            })
+            let path = p.image.as_ref()?;
+            Some(shot(p.key.clone(), format!("{} · план", p.symbol), path))
         })
+        .chain(plans.iter().filter_map(|p| {
+            let path = p.review.as_ref()?.image.as_ref()?;
+            Some(shot(
+                review_shot_name(&p.key),
+                format!("{} · план и факт", p.symbol),
+                path,
+            ))
+        }))
         .collect();
     let shots = (!list.is_empty()).then(|| Shots {
         date: ds.to_owned(),

@@ -161,6 +161,7 @@ pub struct Gauge<'a> {
     zones: Zones,
     mini: bool,
     label: Option<&'a str>,
+    ghost_key: &'static str,
     id_salt: IdSalt,
 }
 
@@ -173,6 +174,7 @@ impl<'a> Gauge<'a> {
             zones,
             mini: false,
             label: None,
+            ghost_key: "macro.beforeTalk",
             id_salt: IdSalt::new("gauge"),
         }
     }
@@ -180,6 +182,13 @@ impl<'a> Gauge<'a> {
     /// The needle before the discussion; drawn as a dashed ghost when it differs.
     pub fn before(mut self, before: Option<f32>) -> Self {
         self.before = before;
+        self
+    }
+
+    /// The i18n key of the ghost needle's caption (`{v}` = its value). The
+    /// day's result uses it for the plan: solid needle = fact, ghost = plan.
+    pub fn ghost_key(mut self, key: &'static str) -> Self {
+        self.ghost_key = key;
         self
     }
 
@@ -239,7 +248,7 @@ impl<'a> Gauge<'a> {
                 );
                 if let Some(b) = ghost {
                     ui.label(
-                        RichText::new(tf("macro.beforeTalk", &[("v", &signed(b))]))
+                        RichText::new(tf(self.ghost_key, &[("v", &signed(b))]))
                             .size(text::SM)
                             .color(p.fg_muted),
                     );

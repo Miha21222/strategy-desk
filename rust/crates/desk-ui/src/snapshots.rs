@@ -514,7 +514,9 @@ fn evening_asks_your_day_first() {
         "Как прошёл день",
         "Окно пошло:",
         "Идеи на проверке",
-        "Уроки дня",
+        "Что меняю",
+        "Точность анализа",
+        "Почему так: что отработало",
     ] {
         assert!(has(&h, s), "missing: {s}");
     }
@@ -904,5 +906,118 @@ fn layout_preview() {
     for (name, w, hgt) in [("wide", 1900.0, 2600.0), ("narrow", 800.0, 4600.0)] {
         let mut h = full_review(w, hgt);
         results.add(h.try_snapshot_options(format!("layout_{name}"), &snapshot_options()));
+    }
+}
+
+/// «Итог дня» as plan against fact (owner's request of 13.12.2026), with the
+/// skill's review of two trajectory plans laid in.
+fn day_result(width: f32, height: f32) -> Harness<'static, DeskApp> {
+    let date = "2026-09-14";
+    let plan = |key: &str, region: Region, ok_target: bool| {
+        let raw = serde_json::json!({
+            "date": date, "symbol": format!("{key}1!"), "run_at": "2026-09-14T09:34:00+03:00",
+            "summary": "IB шорт до IB1",
+            "theses": [{"thesis": "POI-1 (Asia H)", "plan": "23410 к 10:15", "why": "снятие Asia H"}],
+            "review": {
+                "verdict": if ok_target { "по плану" } else { "частично по плану" },
+                "summary": "Сторона и первая точка отработали, цель взята на час раньше.",
+                "theses": [
+                    {"thesis": "Окно от IB", "plan": "шорт до IB1", "fact": "шорт, IB1 взят в 11:05", "ok": true},
+                    {"thesis": "POI-1 (Asia H)", "plan": "23410 к 10:15", "fact": "снят в 10:10, максимум 23404", "ok": true},
+                    {"thesis": "Размах сессии", "plan": "0.6 ADR", "fact": "0.9 ADR, ход ушёл дальше цели",
+                     "ok": ok_target,
+                     "tech": "Цель стояла на среднем ходе, а день был трендовый.",
+                     "action": "При тренде на D1 ставлю вторую цель на IB2."}
+                ]
+            }
+        });
+        (
+            region,
+            desk_core::ott::normalize_plan(&raw, date, key).unwrap(),
+        )
+    };
+    let mut snap = demo_snapshot(d(date));
+    let mut day = (**snap.day.as_ref().unwrap()).clone();
+    for (region, pl) in [
+        plan("FDAX", Region::Eu, false),
+        plan("ES", Region::Us, true),
+    ] {
+        let ott = desk_core::ott::build(vec![pl], date, region);
+        match region {
+            Region::Eu => day.eu.ott = ott,
+            Region::Us => day.us.ott = ott,
+        }
+    }
+    // The demo vault starts on this day: give the chart a month to draw.
+    let today = *day.accuracy.last().unwrap();
+    let mut month: Vec<_> = (1..=20u64)
+        .map(|i| desk_core::accuracy::AccuracyPoint {
+            date: today.date - chrono::Days::new(i + 2 * (i / 5)),
+            total: 62.0 + 22.0 * ((i * 7 % 11) as f64 / 10.0 - 0.5) - i as f64 * 0.6,
+            ..today
+        })
+        .collect();
+    month.reverse();
+    month.push(today);
+    day.accuracy = month;
+    snap.day = Some(Arc::new(day));
+    let ctx = egui::Context::default();
+    let clock = Clock::Fixed(parse_now(TODAY).unwrap());
+    let mut app = DeskApp::new(&ctx, clock, None, Some(demo_vault()));
+    app.set_snapshot(snap);
+    app.textures_mut().sync = true;
+    let s = app.screen_mut();
+    s.go(d(date));
+    s.win = Some(WindowId::Review);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(width, height))
+        .with_theme(Theme::Dark)
+        .with_context_setup(setup)
+        .build_ui_state(|ui, app: &mut DeskApp| app.draw(ui), app);
+    h.run();
+    h
+}
+
+#[test]
+fn day_result_lays_the_plan_over_the_fact() {
+    let h = day_result(1900.0, 2600.0);
+    for s in [
+        "Точность анализа",
+        "Почему так: что отработало",
+        "Сплошная стрелка показывает факт, пунктир показывает план.",
+        "Траектория ОТТ: план и факт",
+        "FDAX1!",
+        "ES1!",
+        "Размах сессии",
+        "Почему разошлись",
+        "При тренде на D1 ставлю вторую цель на IB2.",
+        "Отработало строк плана: 2 из 3.",
+    ] {
+        assert!(has(&h, s), "missing: {s}");
+    }
+    // The chart on top, the windows side by side, the trajectory under them.
+    let chart = rect_of(&h, "Точность анализа");
+    let args: Vec<egui::Rect> = h
+        .query_all_by_label("Почему так: что отработало")
+        .map(|n| n.rect())
+        .collect();
+    let ott = rect_of(&h, "Траектория ОТТ: план и факт");
+    assert_eq!(args.len(), 2);
+    assert!(chart.top() < args[0].top());
+    assert!((args[0].top() - args[1].top()).abs() < 1.0 && args[0].left() < args[1].left());
+    assert!(ott.top() > args[0].bottom());
+}
+
+/// `DESK_LAYOUT_PREVIEW=1 UPDATE_SNAPSHOTS=1 cargo test -p desk-ui day_result_preview`.
+#[cfg(target_os = "linux")]
+#[test]
+fn day_result_preview() {
+    if std::env::var_os("DESK_LAYOUT_PREVIEW").is_none() {
+        return;
+    }
+    let mut results = egui_kittest::SnapshotResults::new();
+    for (name, w, hgt) in [("wide", 1900.0, 3000.0), ("narrow", 800.0, 5200.0)] {
+        let mut h = day_result(w, hgt);
+        results.add(h.try_snapshot_options(format!("itog_{name}"), &snapshot_options()));
     }
 }

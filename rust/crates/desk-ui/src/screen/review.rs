@@ -10,14 +10,14 @@ use desk_core::vault::{
     ByRule, DayAnswerRegion, DayAnswerRegions, DayAnswers, HumanRead, ReviewAgentRegion,
     ReviewRegion, Shots, TradeTaken,
 };
-use desk_core::zones::{zone_of, ZoneKey, Zones};
+use desk_core::zones::{zone_of, ZoneKey};
 use desk_core::{Day, Region};
 use eframe::egui::{self, Ui};
 
 use super::kit::{self, bold, txt, CardKind, Tone};
 use super::region::{human_side_key, more_frame, no_data};
 use super::shots::{self, ShotTextures};
-use crate::gauge::{zone_label, Gauge};
+use crate::gauge::zone_label;
 use crate::i18n::{t, tf};
 use crate::theme::{space, text, Palette};
 
@@ -38,6 +38,8 @@ pub struct AnswersUi {
 pub enum ReviewAction {
     None,
     OpenShot(Region, usize),
+    /// A picture of a window's trajectory plans (`Ott::shots`).
+    OpenOttShot(Region, usize),
     OpenNote(String),
 }
 
@@ -105,6 +107,8 @@ pub fn show(
     if cx.vis.ask_day {
         answers_card(ui, cx, answers, st, out);
     }
+    // The chart first: it is about the month, and stands without today's review.
+    super::planfact::accuracy_card(ui, p, &day.accuracy);
     if mech.is_none() && agent.is_none() {
         // QA Q25: on a past day «появится в 20:00» is wrong; say it did not happen.
         no_data(
@@ -119,9 +123,13 @@ pub fn show(
         return ReviewAction::None;
     }
     let mut action = ReviewAction::None;
-    if let Some(sum) = agent.and_then(|a| a.summary.as_ref()) {
-        let note = day.review.note.as_ref();
-        let mut open = false;
+    // Plan, fact, and what changes: the summary next to the day's lessons.
+    let sum = agent.and_then(|a| a.summary.as_ref());
+    let lessons = agent.map(|a| &a.lessons).filter(|l| !l.is_empty());
+    let note = day.review.note.as_ref();
+    let mut open = false;
+    let mut summary_card = |ui: &mut Ui| {
+        let Some(sum) = sum else { return };
         let extra = |ui: &mut Ui| {
             if note.is_some() && kit::link(ui, p, t("macro.openNote")).clicked() {
                 open = true;
@@ -137,11 +145,37 @@ pub fn show(
                 kit::para(ui, txt(sum, text::LG, p.fg));
             },
         );
-        if let (true, Some(n)) = (open, note) {
-            action = ReviewAction::OpenNote(n.clone());
-        }
+    };
+    let lessons_card = |ui: &mut Ui| {
+        let Some(lessons) = lessons else { return };
+        kit::card(ui, p, Some(t("desk.pf.change")), CardKind::Plain, |ui| {
+            for (i, x) in lessons.iter().enumerate() {
+                let r = if i == 0 {
+                    bold(x, text::LG, p.fg)
+                } else {
+                    txt(x, text::BASE, p.fg_muted)
+                };
+                kit::para(ui, r);
+            }
+        });
+    };
+    if sum.is_some() && lessons.is_some() {
+        kit::grid2_cells(ui, |ui, i| {
+            if i == 0 {
+                summary_card(ui);
+            } else {
+                lessons_card(ui);
+            }
+        });
+    } else {
+        summary_card(ui);
+        lessons_card(ui);
+    }
+    if let (true, Some(n)) = (open, note) {
+        action = ReviewAction::OpenNote(n.clone());
     }
     // Two windows side by side when there is room.
+    let today = day.accuracy.last().filter(|a| a.date == day.date);
     kit::grid2_cells(ui, |ui, i| {
         let r = REGIONS[i];
         let rv = mech.and_then(|m| m.regions.get(r));
@@ -152,12 +186,19 @@ pub fn show(
         };
         let human = day.region(r).human.as_ref();
         let answer = answers.and_then(|a| region_answer(&a.regions, r));
+        let acc = today.and_then(|a| match r {
+            Region::Eu => a.eu,
+            Region::Us => a.us,
+        });
         if let Some(k) = region_card(
-            ui, p, r, rv, reflection, &day.zones, shots, human, answer, cx.past, tex, snap, out,
+            ui, p, r, rv, reflection, day, acc, shots, human, answer, cx.past, tex, snap, out,
         ) {
             action = ReviewAction::OpenShot(r, k);
         }
     });
+    if let Some((r, k)) = super::planfact::ott_card(ui, p, day, tex, snap, out) {
+        action = ReviewAction::OpenOttShot(r, k);
+    }
 
     // Note 23 §3: on a Friday the day's result becomes the week's; «О тебе»
     // rides along, else it stands alone.
@@ -169,24 +210,6 @@ pub fn show(
         super::memory::trader(ui, p, trader);
     }
     super::memory::ideas(ui, p, day.ideas.as_ref());
-    if let Some(lessons) = agent.map(|a| &a.lessons).filter(|l| !l.is_empty()) {
-        kit::card(
-            ui,
-            p,
-            Some(t("macro.lessonsToday")),
-            CardKind::Plain,
-            |ui| {
-                for (i, x) in lessons.iter().enumerate() {
-                    let r = if i == 0 {
-                        bold(x, text::LG, p.fg)
-                    } else {
-                        txt(x, text::BASE, p.fg_muted)
-                    };
-                    kit::para(ui, r);
-                }
-            },
-        );
-    }
 
     more_frame(
         ui,
@@ -358,7 +381,8 @@ fn region_card(
     region: Region,
     rv: Option<&ReviewRegion>,
     reflection: Option<&ReviewAgentRegion>,
-    zones: &Zones,
+    day: &Day,
+    acc: Option<desk_core::accuracy::WindowAccuracy>,
     shots: Option<&Shots>,
     human: Option<&HumanRead>,
     answer: Option<&DayAnswerRegion>,
@@ -374,6 +398,7 @@ fn region_card(
         });
         return None;
     };
+    let zones = &day.zones;
     let facts = rv.facts.clone().unwrap_or_default();
     let dir = facts.dir.clone().unwrap_or_else(|| "FLAT".into());
     let needle = rv.after.or(rv.needle).unwrap_or(0.0);
@@ -392,37 +417,37 @@ fn region_card(
         title
     };
     let mut open = None;
-    kit::card(ui, p, Some(&head), CardKind::Plain, |ui| {
-        ui.horizontal(|ui| {
-            ui.allocate_ui(egui::vec2(110.0, 80.0), |ui| {
-                Gauge::new(needle as f32, zones.clone())
-                    .before(rv.after.and(rv.needle).map(|n| n as f32))
-                    .mini(true)
-                    .id_salt(("review-gauge", region.as_str()))
-                    .show(ui);
-            });
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(txt(t("macro.factWas"), text::BASE, p.fg));
-                    let c = match dir.as_str() {
-                        "LONG" => p.ok,
-                        "SHORT" => p.err,
-                        _ => p.fg,
-                    };
-                    ui.label(bold(t(&format!("macro.dir.{dir}")), text::BASE, c));
-                });
-                if let (true, Some(nh)) = (
-                    rv.after.is_some(),
-                    rv.score.as_ref().and_then(|s| s.needle_hit.as_deref()),
-                ) {
-                    let k = if nh == "1" {
-                        "macro.morningRight"
-                    } else {
-                        "macro.morningWrong"
-                    };
-                    ui.label(txt(t(k), text::SM, p.fg_muted));
-                }
-            });
+    let extra = |ui: &mut Ui| {
+        if let Some(a) = acc {
+            ui.label(txt(
+                tf("desk.pf.accWindow", &[("v", &(a.total.round() as i64))]),
+                text::SM,
+                p.fg_muted,
+            ));
+        }
+    };
+    kit::card_ex(ui, p, Some(&head), CardKind::Plain, extra, |ui| {
+        ui.spacing_mut().item_spacing.y = space::S4;
+        super::planfact::scale_and_args(ui, p, day, region, rv);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(txt(t("macro.factWas"), text::BASE, p.fg));
+            let c = match dir.as_str() {
+                "LONG" => p.ok,
+                "SHORT" => p.err,
+                _ => p.fg,
+            };
+            ui.label(bold(t(&format!("macro.dir.{dir}")), text::BASE, c));
+            if let (true, Some(nh)) = (
+                rv.after.is_some(),
+                rv.score.as_ref().and_then(|s| s.needle_hit.as_deref()),
+            ) {
+                let k = if nh == "1" {
+                    "macro.morningRight"
+                } else {
+                    "macro.morningWrong"
+                };
+                ui.label(txt(t(k), text::SM, p.fg_muted));
+            }
         });
         let scale_hit = if after_skip { Some("skip") } else { hit };
         who_was_right(

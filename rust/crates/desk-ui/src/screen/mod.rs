@@ -10,6 +10,7 @@ pub mod gating;
 pub mod kit;
 pub mod memory;
 pub mod ott;
+pub mod planfact;
 pub mod region;
 pub mod review;
 pub mod shots;
@@ -297,6 +298,9 @@ pub fn show(
             match review::show(ui, &cx, &mut st.answers, tex, snap, out) {
                 ReviewAction::OpenShot(r, i) => {
                     st.lightbox = Some(Lightbox::new(format!("review-{}", r.as_str()), i))
+                }
+                ReviewAction::OpenOttShot(r, i) => {
+                    st.lightbox = Some(Lightbox::new(format!("ott-{}", r.as_str()), i))
                 }
                 ReviewAction::OpenNote(n) => events.push(ScreenEvent::OpenNote(n)),
                 ReviewAction::None => {}
