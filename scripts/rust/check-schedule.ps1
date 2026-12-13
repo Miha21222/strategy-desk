@@ -14,7 +14,11 @@ $out = New-Object System.Collections.Generic.List[string]
 $problems = New-Object System.Collections.Generic.List[string]
 function Say([string]$s = '') { $out.Add($s); Write-Host $s }
 function Head([string]$s) { Say ''; Say "=== $s ===" }
-function Problem([string]$s) { $problems.Add($s); Say "  ПРОБЛЕМА: $s" }
+$held = New-Object System.Collections.Generic.List[string]
+$hold = $false
+# Inside a block ($hold) a problem is printed after the block's own lines (Flush), not between them.
+function Problem([string]$s) { $problems.Add($s); if ($script:hold) { $held.Add($s) } else { Say "  ПРОБЛЕМА: $s" } }
+function Flush { foreach ($h in $held) { Say "     ПРОБЛЕМА: $h" }; $held.Clear(); $script:hold = $false }
 
 Say "Проверка расписания Strategy Desk"
 Say "Компьютер: $env:COMPUTERNAME   пользователь: $env:USERNAME"
@@ -58,6 +62,7 @@ foreach ($t in ($tasks | Sort-Object TaskName)) {
     $mask = ($t.Triggers | Select-Object -First 1).DaysOfWeek
     $dow = if ($mask -eq 62) { 'Пн–Пт' } elseif ($mask -eq 127) { 'каждый день' } elseif ($null -eq $mask) { 'не по дням недели' } else { "маска $mask" }
     Say ("  {0}" -f $t.TaskName)
+    $hold = $true
     Say ("     состояние: {0}   время: {1}   дни: {2}   будит компьютер: {3}" -f $t.State, $trig, $dow, $t.Settings.WakeToRun)
     Say ("     запуск при пропуске: {0}   только от сети: {1}   лимит: {2}" -f $t.Settings.StartWhenAvailable, $t.Settings.DisallowStartIfOnBatteries, $t.Settings.ExecutionTimeLimit)
     if ($i) {
@@ -80,6 +85,7 @@ foreach ($t in ($tasks | Sort-Object TaskName)) {
         if ($t.State -eq 'Disabled') { Problem "«$($t.TaskName)» выключена" }
     }
     if ($t.TaskName -like 'Trading *' -or $t.TaskName -like 'DTP*') { Problem "осталась старая задача «$($t.TaskName)»: возможен двойной запуск" }
+    Flush
 }
 
 Head "3. Пробуждение компьютера"
@@ -106,14 +112,23 @@ if (Test-Path $logs) {
     if ($runLogs.Count -eq 0) { Problem "за $Days дн. нет ни одного журнала run-*.log: задачи не запускались или не дошли до Desk" }
     foreach ($f in ($runLogs | Sort-Object Name)) {
         $lines = @(Get-Content $f.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)
-        $idle = @($lines | Where-Object { $_ -match 'nothing to do' }).Count -gt 0
-        $exit = ($lines | Where-Object { $_ -match 'exit code' } | Select-Object -Last 1)
+        # One file collects every start of the day: a start that had nothing to do is normal next to one that worked
+        # (US has two triggers, 15:00 and 16:00; a second plan run gives way to the first). It is a problem only
+        # when no start of the day reached "exit code: 0".
+        $done = @($lines | Where-Object { $_ -match 'exit code:?\s*0\b' }).Count
+        $bad = @($lines | Where-Object { $_ -match 'exit code' -and $_ -notmatch 'exit code:?\s*0\b' })
+        $idle = @($lines | Where-Object { $_ -match 'nothing to do' })
         $cost = ($lines | Where-Object { $_ -match '\[cost\]' } | Select-Object -Last 1)
-        $tail = if ($idle) { 'запуск пришёлся не на минуту окна, работы не было' } else { (@($exit, $cost) | Where-Object { $_ } | ForEach-Object { "$_".Trim() }) -join '   ' }
+        $tail = "успешных запусков: $done"
+        if ($idle.Count) { $tail += "   без работы: $($idle.Count)" }
+        if ($cost) { $tail += "   " + "$cost".Trim() }
         Say ("  {0}   записан {1}   строк: {2}   {3}" -f $f.Name, $f.LastWriteTime.ToString('dd.MM HH:mm'), $lines.Count, $tail)
-        if ($idle) { Problem ("{0}: задача стартовала не в свою минуту (компьютер проснулся поздно), обзор по расписанию не собран" -f $f.Name) }
-        elseif ($exit -and "$exit" -notmatch 'exit code:?\s*0\b') { Problem ("{0}: {1}" -f $f.Name, "$exit".Trim()) }
-        elseif (-not $exit) { Say "     (строки с кодом выхода нет: запуск мог ещё идти или был прерван)" }
+        if ($bad.Count) { Problem ("{0}: {1}" -f $f.Name, "$($bad[-1])".Trim()) }
+        if ($done -eq 0 -and $idle.Count) {
+            $why = "$($idle[-1])".Trim()
+            if ($why -match "not this window's minute") { Problem ("{0}: единственный запуск пришёлся не на минуту окна (компьютер проснулся поздно), обзор по расписанию не собран" -f $f.Name) }
+            else { Problem ("{0}: ни один запуск не сделал работу: {1}" -f $f.Name, $why) }
+        } elseif ($done -eq 0 -and -not $bad.Count) { Say "     (строки с кодом выхода нет: запуск мог ещё идти или был прерван)" }
     }
     foreach ($lock in @('run.lock', 'plan.lock', 'plan.wait.lock')) {
         $lf = Join-Path $logs $lock
@@ -129,6 +144,7 @@ if ($vault -and (Test-Path (Join-Path $vault 'indices-kb\state'))) {
         if ($day.DayOfWeek -in 'Saturday', 'Sunday') { continue }
         $k = $day.ToString('yyyy-MM-dd')
         $have = @()
+        $hold = $true
         foreach ($pair in @(@('Европа', "scale_${k}_eu.json"), @('США', "scale_${k}_us.json"), @('итог', "review_${k}.json"))) {
             $f = Join-Path $state $pair[1]
             if (Test-Path $f) { $have += ("{0} есть ({1})" -f $pair[0], (Get-Item $f).LastWriteTime.ToString('dd.MM HH:mm')) }
@@ -140,6 +156,7 @@ if ($vault -and (Test-Path (Join-Path $vault 'indices-kb\state'))) {
         }
         $ott = @(Get-ChildItem $state -Filter "ott_${k}_*.json" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike '*.test.*' } | ForEach-Object { $_.BaseName -replace "ott_${k}_", '' })
         Say ("  {0} {1}: {2}; траектория: {3}" -f $k, $day.ToString('ddd'), ($have -join ', '), ($(if ($ott.Count) { $ott -join ' ' } else { 'НЕТ' })))
+        Flush
     }
     Say "  (в скобках время последней записи файла: если обзор пересобирали позже, это время пересборки, а не запуска по расписанию)"
 } else { Say "  папка проекта не найдена, этот шаг пропущен" }
