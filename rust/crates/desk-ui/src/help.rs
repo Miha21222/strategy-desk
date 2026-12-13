@@ -68,9 +68,36 @@ pub fn segments(md: &str) -> Vec<Seg> {
     out
 }
 
-fn guide() -> &'static [Seg] {
-    static SEGS: OnceLock<Vec<Seg>> = OnceLock::new();
-    SEGS.get_or_init(|| segments(body(GUIDE)))
+/// One `## ` section of the guide: its heading and what is under it.
+#[derive(Debug, PartialEq)]
+pub struct Section {
+    /// Empty for the lines before the first heading.
+    pub title: String,
+    pub segs: Vec<Seg>,
+}
+
+/// The guide cut at its `## ` headings (owner's request of 13.12.2026: a
+/// table of contents and one card per subject).
+pub fn sections(md: &str) -> Vec<Section> {
+    let mut out: Vec<(String, String)> = vec![(String::new(), String::new())];
+    for line in md.split_inclusive('\n') {
+        match line.strip_prefix("## ") {
+            Some(h) => out.push((h.trim().to_owned(), String::new())),
+            None => out.last_mut().expect("starts with one").1.push_str(line),
+        }
+    }
+    out.into_iter()
+        .map(|(title, body)| Section {
+            title,
+            segs: segments(&body),
+        })
+        .filter(|s| !s.segs.is_empty())
+        .collect()
+}
+
+fn guide() -> &'static [Section] {
+    static SECS: OnceLock<Vec<Section>> = OnceLock::new();
+    SECS.get_or_init(|| sections(body(GUIDE)))
 }
 
 /// A screenshot the exe carries: (width, height, PNG bytes).
@@ -95,6 +122,8 @@ pub struct HelpImages {
     rx: mpsc::Receiver<(String, Option<ColorImage>)>,
     /// Decode on the calling thread (tests).
     pub sync: bool,
+    /// The section a press in the table of contents asked for.
+    pub jump: Option<usize>,
 }
 
 impl Default for HelpImages {
@@ -105,6 +134,7 @@ impl Default for HelpImages {
             tx,
             rx,
             sync: false,
+            jump: None,
         }
     }
 }
@@ -193,13 +223,40 @@ pub fn page(ui: &mut Ui, p: &Palette, imgs: &mut HelpImages) -> Option<HelpEvent
         });
     });
     kit::para(ui, txt(t("desk.help.intro"), text::MD, p.fg_muted));
-    for seg in guide() {
-        match seg {
-            Seg::Text(doc) => {
-                ui.vertical(|ui| markdown::show(ui, p, doc));
-            }
-            Seg::Image { alt, path } => image(ui, p, imgs, alt, path),
+    let secs = guide();
+    kit::card(
+        ui,
+        p,
+        Some(t("desk.help.toc")),
+        kit::CardKind::Plain,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(space::S8, space::S3);
+                for (i, s) in secs.iter().enumerate().filter(|x| !x.1.title.is_empty()) {
+                    if kit::link(ui, p, &s.title).clicked() {
+                        imgs.jump = Some(i);
+                    }
+                }
+            });
+        },
+    );
+    for (i, sec) in secs.iter().enumerate() {
+        if imgs.jump == Some(i) {
+            ui.scroll_to_cursor(Some(egui::Align::TOP));
+            imgs.jump = None;
         }
+        let title = (!sec.title.is_empty()).then_some(sec.title.as_str());
+        kit::card(ui, p, title, kit::CardKind::Plain, |ui| {
+            ui.spacing_mut().item_spacing.y = space::S6;
+            for seg in &sec.segs {
+                match seg {
+                    Seg::Text(doc) => {
+                        ui.vertical(|ui| markdown::show(ui, p, doc));
+                    }
+                    Seg::Image { alt, path } => image(ui, p, imgs, alt, path),
+                }
+            }
+        });
     }
     event
 }
@@ -263,14 +320,23 @@ mod tests {
         {
             assert!(!GUIDE.contains(gone), "{gone}");
         }
+        // Every subject is a section with its heading in the contents.
+        let secs = sections(b);
+        assert!(secs[0].title.is_empty(), "the intro has no heading");
+        for want in ["Зачем нужен Desk", "Итог дня", "Вопросы и ответы"]
+        {
+            assert!(secs.iter().any(|s| s.title == want), "{want}");
+        }
+        assert!(secs.iter().all(|s| !s.segs.is_empty()));
         assert_eq!(body("без заголовка\n"), "без заголовка\n");
     }
 
     #[test]
     fn every_picture_ships_small() {
-        let segs = segments(body(GUIDE));
-        let imgs: Vec<&str> = segs
+        let secs = sections(body(GUIDE));
+        let imgs: Vec<&str> = secs
             .iter()
+            .flat_map(|s| &s.segs)
             .filter_map(|s| match s {
                 Seg::Image { path, .. } => Some(path.as_str()),
                 _ => None,

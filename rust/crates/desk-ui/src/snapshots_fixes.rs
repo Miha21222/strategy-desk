@@ -300,7 +300,10 @@ fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
     h.state_mut().help_mut().sync = true;
     h.state_mut().chat_mut().page = Page::Help;
     h.run();
-    h.get_by_role_and_label(Role::Button, "Сообщить об ошибке")
+    // The first one: the contents below link to the section of the same name.
+    h.query_all_by_role_and_label(Role::Button, "Сообщить об ошибке")
+        .next()
+        .expect("the top bar's button")
         .click();
     h.run();
     assert!(h.state_mut().report_ui_mut().open);
