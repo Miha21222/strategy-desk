@@ -160,6 +160,8 @@ mod tests {
             [
                 "indices-kb/journal/lessons.md",
                 "indices-kb/state/ideas.json",
+                // The day before: «Точность анализа» reads the month's reviews.
+                "indices-kb/state/review_2026-11-24.json",
                 "indices-kb/state/scale_2026-11-25_eu.json",
                 "Макро-обзоры/2026-11-25 Европа.md",
             ]

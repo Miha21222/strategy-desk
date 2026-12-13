@@ -6,8 +6,8 @@
 
 use desk_app::tasks::TaskId;
 use desk_app::{Command, Snapshot};
-use desk_core::ott::{Ott, OttIb, OttIndicator, OttOutcome, OttPlan};
-use desk_core::vault::Region;
+use desk_core::ott::{Ott, OttIb, OttIndicator, OttPlan};
+use desk_core::vault::{HumanSide, Region};
 use eframe::egui::{self, Ui};
 
 use super::kit::{self, bold, txt, CardKind, Tone};
@@ -25,6 +25,7 @@ pub fn card(
     ott: &Ott,
     tab: &mut usize,
     can_run: bool,
+    desk_side: Option<HumanSide>,
     tex: &mut ShotTextures,
     snap: &Snapshot,
     out: &mut Vec<Command>,
@@ -57,7 +58,7 @@ pub fn card(
             }
         }
         let plan = &ott.plans[*tab];
-        if plan_body(ui, p, plan, ott, tex, snap, out) {
+        if plan_body(ui, p, plan, ott, desk_side, tex, snap, out) {
             open = ott.shot_index(&plan.key);
         }
     });
@@ -85,11 +86,13 @@ fn run_now(ui: &mut Ui, p: &Palette, snap: &Snapshot, out: &mut Vec<Command>) {
 }
 
 /// One instrument. Returns whether its picture was clicked.
+#[allow(clippy::too_many_arguments)]
 fn plan_body(
     ui: &mut Ui,
     p: &Palette,
     plan: &OttPlan,
     ott: &Ott,
+    desk_side: Option<HumanSide>,
     tex: &mut ShotTextures,
     snap: &Snapshot,
     out: &mut Vec<Command>,
@@ -150,10 +153,7 @@ fn plan_body(
         });
     }
     if let Some(ind) = &plan.indicator {
-        indicator(ui, p, ind);
-    }
-    if let Some(o) = &plan.outcome {
-        outcome(ui, p, o, &plan.path_verdict);
+        indicator(ui, p, ind, desk_side);
     }
     if !plan.run_at.is_empty() {
         ui.label(txt(
@@ -232,13 +232,47 @@ fn why(ui: &mut Ui, p: &Palette, plan: &OttPlan) {
     }
 }
 
-fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator) {
+/// The indicator's BIAS as a side; `None` when it says nothing.
+fn bias_side(set: &str) -> Option<HumanSide> {
+    match set {
+        "Лонг" | "Long" => Some(HumanSide::Long),
+        "Шорт" | "Short" => Some(HumanSide::Short),
+        "Нет" => Some(HumanSide::Neutral),
+        _ => None,
+    }
+}
+
+/// The BIAS as the glossary of 13.12.2026 spells it: the indicator's own
+/// list still says «Лонг» / «Шорт», the screen says Long / Short.
+pub fn bias_label(set: &str) -> &str {
+    match set {
+        "Лонг" => "Long",
+        "Шорт" => "Short",
+        s => s,
+    }
+}
+
+/// The indicator's BIAS and the desk's scale disagree («не торгую» and «не
+/// знаю» are both «Нет»).
+pub fn bias_differs(set: &str, desk: HumanSide) -> bool {
+    let norm = |s: HumanSide| match s {
+        HumanSide::NoTrade => HumanSide::Neutral,
+        s => s,
+    };
+    bias_side(set).is_some_and(|b| norm(b) != norm(desk))
+}
+
+fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<HumanSide>) {
     kit::sub(ui, p, t("desk.ott.indicator"));
     ui.horizontal_wrapped(|ui| {
-        let set = if ind.set.is_empty() { "—" } else { &ind.set };
+        let set = if ind.set.is_empty() {
+            "—"
+        } else {
+            bias_label(&ind.set)
+        };
         let tone = match set {
-            "Лонг" => Tone::Good,
-            "Шорт" => Tone::Bad,
+            "Long" => Tone::Good,
+            "Short" => Tone::Bad,
             _ => Tone::Neutral,
         };
         ui.label(txt(t("desk.ott.bias"), text::MD, p.fg));
@@ -259,6 +293,48 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator) {
             ui.label(txt(by, text::SM, p.fg_muted));
         }
     });
+    // Owner's decision of 10.12.2026: «Нет» and a BIAS against the desk's
+    // scale say why, in one short phrase of the skill.
+    let differs = desk_side.filter(|d| bias_differs(&ind.set, *d));
+    if let Some(d) = differs {
+        kit::para(
+            ui,
+            txt(
+                tf(
+                    "desk.ott.biasDiffers",
+                    &[
+                        ("desk", &t(&crate::screen::region::human_side_key(d))),
+                        ("set", &bias_label(&ind.set)),
+                    ],
+                ),
+                text::SM,
+                p.warn,
+            ),
+        );
+    }
+    let why = ind.why.trim();
+    if !why.is_empty() {
+        kit::para(
+            ui,
+            txt(
+                tf(
+                    "desk.ott.biasWhy",
+                    &[("set", &bias_label(&ind.set)), ("why", &why)],
+                ),
+                text::SM,
+                p.fg,
+            ),
+        );
+    } else if ind.set == "Нет" || differs.is_some() {
+        kit::para(
+            ui,
+            txt(
+                tf("desk.ott.biasNoWhy", &[("set", &bias_label(&ind.set))]),
+                text::SM,
+                p.fg_muted,
+            ),
+        );
+    }
     let (alerts, tone) = match ind.alerts.as_str() {
         "ok" => (t("desk.ott.alerts.ok"), Tone::Good),
         "pending" => (t("desk.ott.alerts.pending"), Tone::Warn),
@@ -281,52 +357,6 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator) {
         kit::para(
             ui,
             txt(tf("desk.ott.ban", &[("b", &ind.ban)]), text::SM, p.fg_muted),
-        );
-    }
-}
-
-fn outcome(ui: &mut Ui, p: &Palette, o: &OttOutcome, path_verdict: &str) {
-    kit::sub(ui, p, t("desk.ott.outcome"));
-    let (label, tone) = match o.outcome.as_str() {
-        "win" => (t("desk.ott.out.win"), Tone::Good),
-        "be" => (t("desk.ott.out.be"), Tone::Neutral),
-        "loss" => (t("desk.ott.out.loss"), Tone::Bad),
-        "missed" => (t("desk.ott.out.missed"), Tone::Warn),
-        "skip_ok" => (t("desk.ott.out.skip_ok"), Tone::Good),
-        other => (other, Tone::Neutral),
-    };
-    ui.horizontal_wrapped(|ui| {
-        kit::chip(ui, p, label, tone, text::SM);
-        if let Some(r) = o.r {
-            ui.label(txt(format!("{r:+.1} R"), text::MD, p.fg));
-        }
-        if let Some(r) = o.potential_r {
-            ui.label(txt(
-                tf("desk.ott.potential", &[("r", &format!("{r:.1}"))]),
-                text::SM,
-                p.fg_muted,
-            ));
-        }
-    });
-    let mut lines: Vec<String> = Vec::new();
-    if !o.dead_rule.is_empty() {
-        lines.push(tf("desk.ott.deadRule", &[("r", &o.dead_rule)]));
-    }
-    lines.extend(o.causes.iter().map(|c| {
-        if c.kind.is_empty() {
-            c.text.clone()
-        } else {
-            format!("{}: {}", c.kind, c.text)
-        }
-    }));
-    if !path_verdict.is_empty() {
-        lines.push(tf("desk.ott.pathVerdict", &[("v", &path_verdict)]));
-    }
-    kit::bullets(ui, p, &lines, text::SM);
-    if !o.lesson.is_empty() {
-        kit::para(
-            ui,
-            txt(tf("desk.ott.lesson", &[("l", &o.lesson)]), text::SM, p.fg),
         );
     }
 }

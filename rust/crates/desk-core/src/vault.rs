@@ -871,6 +871,10 @@ pub struct ReviewFacts {
     pub ib_adr: Option<f64>,
     #[serde(deserialize_with = "lenient::de")]
     pub partial: Option<bool>,
+    /// Where the window ended on the scale's own axis, −100..100, when the
+    /// skill writes it (see [`crate::accuracy::fact_needle`]).
+    #[serde(deserialize_with = "lenient::de")]
+    pub needle: Option<f64>,
 }
 
 /// `ReviewRegion.score`.

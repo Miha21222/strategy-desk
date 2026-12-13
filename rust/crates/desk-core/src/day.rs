@@ -111,7 +111,51 @@ pub fn day_files(date: NaiveDate) -> Vec<String> {
     v.push(names::journal_path(names::SCORES_FILE));
     v.push(names::config_path());
     v.push(names::review_note(date));
+    v.extend(history_files(date));
     v
+}
+
+/// The weekdays the accuracy chart looks back at, oldest first, `date` excluded.
+fn history_dates(date: NaiveDate) -> impl Iterator<Item = NaiveDate> {
+    use chrono::Datelike;
+    (1..=crate::accuracy::HISTORY_DAYS)
+        .rev()
+        .filter_map(move |n| date.checked_sub_signed(chrono::Duration::days(n)))
+        .filter(|d| d.weekday().number_from_monday() <= 5)
+}
+
+/// What «Точность анализа» reads about the days before `date`: each day's
+/// review and its trajectory plans.
+pub fn history_files(date: NaiveDate) -> Vec<String> {
+    let mut v = Vec::new();
+    for d in history_dates(date) {
+        v.push(names::state_path(&names::state_file(StateKind::Review, d)));
+        for r in Region::ALL {
+            for sym in crate::ott::symbols(r) {
+                v.push(names::state_path(&crate::ott::ott_file(d, sym)));
+            }
+        }
+    }
+    v
+}
+
+/// One day of the accuracy chart, from the files `input` has for it.
+fn accuracy_point(input: &DayInput, d: NaiveDate) -> Option<crate::accuracy::AccuracyPoint> {
+    let ds = d.format("%Y-%m-%d").to_string();
+    let mech: Option<ReviewFile> = input
+        .state_json(StateKind::Review, d)
+        .and_then(|v| serde_json::from_value(v).ok());
+    let window = |r: Region| {
+        let plans: Vec<_> = crate::ott::symbols(r)
+            .into_iter()
+            .filter_map(|sym| {
+                let raw = input.json(&names::state_path(&crate::ott::ott_file(d, sym)))?;
+                crate::ott::normalize_plan(&raw, &ds, sym)
+            })
+            .collect();
+        crate::accuracy::window(mech.as_ref().and_then(|m| m.regions.get(r)), &plans)
+    };
+    crate::accuracy::day(d, window(Region::Eu), window(Region::Us))
 }
 
 /// `RegionSnapshot`: one window of the day as the files have it.
@@ -195,6 +239,10 @@ pub struct Day {
     /// [`Day::hit_rate`]. Not serialized.
     #[serde(skip)]
     pub score_rows: Arc<Vec<stats::CsvRow>>,
+    /// «Точность анализа»: the scored days of the last month up to this date,
+    /// oldest first. Derived from other days' files, so not serialized.
+    #[serde(skip)]
+    pub accuracy: Vec<crate::accuracy::AccuracyPoint>,
 }
 
 /// Factor id → readable name, one map per region.
@@ -468,6 +516,10 @@ pub fn load_day(input: &DayInput, date: NaiveDate) -> Day {
         trader,
         region_names: RegionNames::from_config(cfg.as_ref()),
         score_rows,
+        accuracy: history_dates(date)
+            .chain(std::iter::once(date))
+            .filter_map(|d| accuracy_point(input, d))
+            .collect(),
     }
 }
 
@@ -897,14 +949,55 @@ mod tests {
     fn day_files_cover_what_load_day_reads() {
         let date = d("2026-10-08");
         let files = day_files(date);
-        assert_eq!(files.len(), 33);
+        // The day's own files, then a review and four plans per earlier weekday.
+        let history = history_files(date);
+        assert_eq!(history.len() % 5, 0);
+        assert_eq!(files.len(), 33 + history.len());
         let mut v = vault();
         // Drop everything day_files does not name: the day must not change.
         v.files.retain(|k, _| files.contains(k));
+        let (kept, full) = (load_day(&v, date), load_day(&vault(), date));
         assert_eq!(
-            serde_json::to_value(load_day(&v, date)).unwrap(),
-            serde_json::to_value(load_day(&vault(), date)).unwrap()
+            serde_json::to_value(&kept).unwrap(),
+            serde_json::to_value(&full).unwrap()
         );
+        assert_eq!(kept.accuracy, full.accuracy);
+    }
+
+    #[test]
+    fn the_accuracy_chart_reads_the_month_before_the_day() {
+        let mut v = DayInput::new();
+        let review = |hit: &str| {
+            json!({"regions": {"eu": {"needle": -30, "score": {"needle_hit": hit},
+                "factors": [{"factor": "a", "share": 10, "hit": hit}]}}})
+            .to_string()
+        };
+        // A Friday, the Monday after it (the open day), a Saturday and a day too old.
+        v.insert("indices-kb/state/review_2026-10-02.json", review("1"));
+        v.insert("indices-kb/state/review_2026-10-05.json", review("0"));
+        v.insert("indices-kb/state/review_2026-10-03.json", review("1"));
+        v.insert("indices-kb/state/review_2026-09-01.json", review("1"));
+        v.insert(
+            "indices-kb/state/ott_2026-10-02_FDAX.json",
+            json!({"date": "2026-10-02", "review": {"verdict": "не по плану"}}).to_string(),
+        );
+        let day = load_day(&v, d("2026-10-05"));
+        let got: Vec<(String, f64)> = day
+            .accuracy
+            .iter()
+            .map(|p| (p.date.to_string(), p.total.round()))
+            .collect();
+        // 02.10: side 30 + args 25 of 85 (the path failed); 05.10: nothing held.
+        assert_eq!(
+            got,
+            [
+                ("2026-10-02".to_owned(), 65.0),
+                ("2026-10-05".to_owned(), 0.0)
+            ]
+        );
+        let files = day_files(d("2026-10-05"));
+        assert!(files.contains(&"indices-kb/state/ott_2026-10-02_FDAX.json".to_owned()));
+        assert!(!files.contains(&"indices-kb/state/review_2026-10-03.json".to_owned()));
     }
 
     #[test]
@@ -919,6 +1012,7 @@ mod tests {
             let derived = Day {
                 region_names: RegionNames::default(),
                 score_rows: Arc::default(),
+                accuracy: Vec::new(),
                 ..day.clone()
             };
             assert_eq!(back, derived, "{date}");

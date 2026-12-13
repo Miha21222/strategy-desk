@@ -200,6 +200,19 @@ return 'TVIB:' + JSON.stringify({{symbol: c.symbol(), studies: all.length, list:
 }})()"""
 
 
+# Запись входов индикатора живёт только в открытой раскладке: без сохранения на сервер TradingView
+# после перезапуска возвращает прежние значения (проверено 13.12.2026 на NQ). Поэтому после записи
+# раскладка вкладки сохраняется тем же вызовом, что и кнопка «Сохранить».
+_JS_SAVE = r"""
+const saved = await new Promise(res => {
+  const A = window.TradingViewApi;
+  const t = setTimeout(() => res('timeout 20s'), 20000);
+  try { A.saveChartToServer(() => { clearTimeout(t); res('ok'); }, e => { clearTimeout(t); res('fail: ' + String(e)); }); }
+  catch (e) { clearTimeout(t); res('throw: ' + e.message); }
+});
+"""
+
+
 def _js_set(market: str, values: dict) -> str:
     return "(async () => {" + _FIND + f"""
 const want = {json.dumps(values, ensure_ascii=False)};
@@ -211,7 +224,8 @@ api.setInputValues(upd);
 await new Promise(r => setTimeout(r, 1500));
 [v] = read();
 const L = pick(v, rx.list), D = pick(v, rx.day), J = pick(v, rx.journal);
-return 'TVIB:' + JSON.stringify({{symbol: c.symbol(), list: v[L], day: v[D], journal: v[J]}});
+{_JS_SAVE}
+return 'TVIB:' + JSON.stringify({{symbol: c.symbol(), list: v[L], day: v[D], journal: v[J], saved: saved}});
 }})()"""
 
 
@@ -303,6 +317,9 @@ def cmd_set(a) -> tuple[dict, int]:
     if vals:
         after = tv_eval(a.sym, _js_set(mk, vals))
         out["final"] = after["list"]
+        out["saved"] = after.get("saved")
+        if out["saved"] != "ok":
+            out["warning"] = "раскладка не сохранена: после перезапуска TradingView запись пропадёт"
         if vals.get("list") and (after["list"] != want or after["day"] != weekday_ru(date)):
             out["error"] = f"после записи в индикаторе {after['list']} / {after['day']}"
             return out, 2

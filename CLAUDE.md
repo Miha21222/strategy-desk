@@ -35,7 +35,7 @@ prompt/macro-review.md        appendix to Claude Code's prompt for a review chat
 prompt/ask.md                 the same for «+ Новый чат» (answer from memory, never run a review)
 docs/rust/                    TZ, TEAM, CONTRACTS, TEST_PLAN, PERF, UI_CHECKLIST, GUIDE (+ guide/ images),
                               SWITCHOVER (0.2.x -> 0.3.0), perf/ (bench reports)
-scripts/rust/                 build-installer.ps1 (the release), smoke-installer.ps1, bench.ps1, bench-sim.sh, report.py
+scripts/rust/                 build-installer.ps1 (the release), smoke-installer.ps1, check-schedule.ps1 (read-only report on the schedule), bench.ps1, bench-sim.sh, report.py
 scripts/make-demo-vault.py    the synthetic demo vault (golden fixtures, benches, `--demo`)
 .github/workflows/            rust.yml (verify), rust-e2e-windows.yml (fresh Windows user), rust-release.yml (smoke installer)
 .github/e2e/                  step/summary/gui helpers of the e2e workflow

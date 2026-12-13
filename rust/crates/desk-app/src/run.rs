@@ -98,12 +98,18 @@ pub(crate) struct RunLock {
 
 impl RunLock {
     fn take(dir: &Path, now: DateTime<Utc>) -> Option<Self> {
-        Self::take_named(dir, "run.lock", now)
+        Self::take_named(dir, "run.lock", now, RUN_TIMEOUT)
     }
 
     /// The same lock under another name (`plan.lock`: a plan run and a
-    /// review never wait for each other).
-    pub(crate) fn take_named(dir: &Path, name: &str, now: DateTime<Utc>) -> Option<Self> {
+    /// review never wait for each other). `ttl` is the longest run that may
+    /// hold it: an older lock is a crashed run's.
+    pub(crate) fn take_named(
+        dir: &Path,
+        name: &str,
+        now: DateTime<Utc>,
+        ttl: Duration,
+    ) -> Option<Self> {
         let path = dir.join(name);
         let _ = std::fs::create_dir_all(dir);
         for _ in 0..2 {
@@ -113,7 +119,7 @@ impl RunLock {
                     return Some(Self { path });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    if lock_is_live(&path, now) {
+                    if lock_is_live(&path, now, ttl) {
                         return None;
                     }
                     let _ = std::fs::remove_file(&path);
@@ -126,7 +132,7 @@ impl RunLock {
 }
 
 /// The lock is held by a run that may still be going (not a crashed one's).
-fn lock_is_live(path: &Path, now: DateTime<Utc>) -> bool {
+fn lock_is_live(path: &Path, now: DateTime<Utc>, ttl: Duration) -> bool {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|t| {
@@ -134,13 +140,13 @@ fn lock_is_live(path: &Path, now: DateTime<Utc>) -> bool {
                 .nth(1)
                 .and_then(|s| s.parse::<i64>().ok())
         })
-        .is_some_and(|at| now.timestamp() - at <= RUN_TIMEOUT.as_secs() as i64 + 600)
+        .is_some_and(|at| now.timestamp() - at <= ttl.as_secs() as i64 + 600)
 }
 
 /// A scheduled `strategy-desk run` is in progress (the updater must not
 /// replace the exe under it).
 pub fn review_running(data: &Path, now: DateTime<Utc>) -> bool {
-    lock_is_live(&paths::logs_dir(data).join("run.lock"), now)
+    lock_is_live(&paths::logs_dir(data).join("run.lock"), now, RUN_TIMEOUT)
 }
 
 impl Drop for RunLock {

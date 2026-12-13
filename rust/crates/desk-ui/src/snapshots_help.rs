@@ -315,6 +315,48 @@ fn help_snapshots() {
     h.run();
     h.run();
     results.add(h.try_snapshot_options("help_light_long", &snapshot_options()));
+    // Scrolled to a section from the contents: the section is lit there and
+    // «Наверх» is in the corner (owner, 13.12.2026 19:38).
+    let mut h = screen_sized(Theme::Dark, TODAY, "2026-10-26", Some(WindowId::Eu), 1000.0);
+    h.state_mut().help_mut().sync = true;
+    h.state_mut().chat_mut().page = Page::Help;
+    h.run();
+    h.state_mut().help_mut().jump = Some(8);
+    h.run();
+    h.run();
+    let lit = h.state_mut().help_mut().current;
+    assert_eq!(lit, 8, "the contents follow the scroll");
+    h.get_by_label("↑");
+    results.add(h.try_snapshot_options("help_dark_scrolled", &snapshot_options()));
+    h.get_by_label("↑").click();
+    h.run();
+    h.run();
+    assert!(h.query_by_label("↑").is_none(), "back at the top");
+}
+
+/// «?» by a block's title: the hint opens under it and «Подробнее в справке»
+/// lands on the block's section (owner, 13.12.2026 20:16).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_blocks_hint_opens_and_leads_to_its_section_of_the_guide() {
+    let mut h = screen_sized(Theme::Dark, TODAY, "2026-09-14", Some(WindowId::Eu), 1400.0);
+    h.state_mut().help_mut().sync = true;
+    h.run();
+    assert!(h.query_by_label("Подробнее в справке").is_none());
+    h.get_by_label("Пояснение: Куда смотрит рынок").click();
+    h.run();
+    h.run();
+    h.get_by_label_contains("Шкала сводит все доводы в одно число");
+    let mut results = egui_kittest::SnapshotResults::new();
+    results.add(h.try_snapshot_options("hint_dark", &snapshot_options()));
+    h.get_by_label("Подробнее в справке").click();
+    // The page scrolls to the section over a few frames.
+    h.run_steps(12);
+    assert_eq!(h.state_mut().chat_mut().page, Page::Help);
+    let help = h.state_mut().help_mut();
+    assert_eq!(help.current, 6, "«Куда смотрит рынок и почему так»");
+    // The guide's own cards carry no «?».
+    assert!(h.query_by_label_contains("Пояснение:").is_none());
 }
 
 /// The update block alone, in every state and both themes.
