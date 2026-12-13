@@ -5,7 +5,7 @@ usage (tradingview-mcp venv python; works in the agent's own tab, on the chart o
         -> the real price path of the planned window as a zigzag (pivots at bar highs/lows, a swing counts
            when it is >= thr x ADR) + plan-vs-fact metrics. Nothing is drawn.
   tv_review.py draw fact.json
-        -> draws that path as ONE purple dotted line (as the plan, another colour), 2 px, arrow at the end; prints its id.
+        -> draws that path as ONE purple dashed line (the plan is dotted), 2 px, arrow at the end; prints its id.
   tv_review.py shot fact.json out.png [--past 48]
         -> the plan-and-fact picture without the mess of candles under the lines (owner, 13.12.2026 19:38): Bar Replay
            rewinds the chart to the start of the plan window (the moment the plan was made), the frame is set so that the
@@ -31,7 +31,8 @@ HERE = __file__.replace("\\", "/").rsplit("/", 1)[0]
 sys.path.insert(0, HERE)
 import os
 sys.path.insert(0, next((p for p in (os.environ.get("TVMCP_SRC", ""), os.path.expanduser(r"~\AppData\Local\tradingview-mcp\src"), os.path.expanduser(r"~\Projects\tradingview-mcp\src")) if p and os.path.isdir(p)), ""))  # tvmcp sources: TVMCP_SRC, then the usual install folders
-# Purple and dotted since 13.12.2026 (owner): blue ran into the blue POI labels, and the fact reads as the plan does.
+# Purple and dashed since 13.12.2026 (owner): blue ran into the blue POI labels; dashes are larger than the plan's
+# dots and keep the arrow at the end readable.
 FACT = "rgba(156, 39, 176, 1)"
 
 READ_JS = """
@@ -309,7 +310,7 @@ def main():
                 if not st.get("no_api"):
                     res["stop"] = run(page, {"action": "stop", "active": st.get("active")})
         print(json.dumps(res, ensure_ascii=False)); return
-    ovr = {"lineColor": FACT, "lineWidth": 2, "lineStyle": 1, "leftEnd": 0, "rightEnd": 1}
+    ovr = {"lineColor": FACT, "lineWidth": 2, "lineStyle": 2, "leftEnd": 0, "rightEnd": 1}
     with tv_tab.open_chart(tv_tab.sym_arg(args, fact.get("symbol"))) as (page, ch, info):
         print(page.eval(DRAW_JS.replace("__POINTS__", json.dumps(fact["fact_points"])).replace("__OVR__", json.dumps(ovr)).replace("__CHART__", ch),
                         await_promise=True))

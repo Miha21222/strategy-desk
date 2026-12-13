@@ -120,7 +120,7 @@ pub struct OttReview {
     pub summary: String,
     pub theses: Vec<OttReviewThesis>,
     pub lessons: Vec<String>,
-    /// Vault-relative PNG: the plan with the fact drawn over it (purple dots since 13.12.2026).
+    /// Vault-relative PNG: the plan with the fact drawn over it (purple dashes since 13.12.2026).
     pub image: Option<String>,
 }
 
