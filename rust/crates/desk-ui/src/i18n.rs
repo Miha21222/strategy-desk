@@ -28,11 +28,11 @@ pub(crate) static THESIS: &[(&str, &str)] = &[
     ("macro.noReviewRegion", "Обзора не было, оценивать нечего"),
     ("macro.noOpinion", "Мнение агента пишется…"),
     ("macro.noReflection", "Разбор агента пишется…"),
-    ("macro.groupsNote", "← в шорт, в лонг →"),
-    ("macro.factorNote", "«Дал» = вес × сила сегодня. Стрелка равна сумме за лонг минус сумма за шорт."),
+    ("macro.groupsNote", "← в Short, в Long →"),
+    ("macro.factorNote", "«Дал» = доля × сила сегодня. Перевес равен сумме за Long минус сумма за Short."),
     (
         "macro.statsNote",
-        "Фактор, который угадывает реже 50 %, кандидат на меньший вес, от 60 % на больший. Веса меняем раз в месяц и только с твоего «да».",
+        "Довод, который угадывает реже 50 %, кандидат на меньшую долю, от 60 % на большую. Доли меняем раз в месяц и только с твоего «да».",
     ),
     (
         "macro.yourDayWhy",
@@ -44,17 +44,17 @@ pub(crate) static THESIS: &[(&str, &str)] = &[
     ("macro.agentIdle.review", "Итог дня придёт сам в {at}. Можно запустить сейчас."),
     ("macro.agentPartial.eu", "Обзор Европы собирается, мнение агента ещё пишется."),
     ("macro.agentPartial.us", "Обзор США собирается, мнение агента ещё пишется."),
-    ("macro.agentPartial.review", "Итог дня собирается, разбор агента ещё пишется."),
+    ("macro.agentPartial.review", "Итог дня собирается, текст агента ещё пишется."),
     ("macro.rerunCost", "Сборка заново займёт несколько минут и потратит токены агента."),
     (
         "macro.demoBanner",
         "Демо: придуманные дни 14–24 сентября. Запуск обзоров и доводы здесь выключены.",
     ),
-    ("macro.head.strong-short", "Всё указывает вниз. Ищем шорт."),
-    ("macro.head.short", "Скорее вниз. Ищем шорт."),
+    ("macro.head.strong-short", "Всё указывает вниз. Ищем Short."),
+    ("macro.head.short", "Скорее вниз. Ищем Short."),
     ("macro.head.neutral", "Перевеса нет. По правилам день пропускаем."),
-    ("macro.head.long", "Скорее вверх. Ищем лонг."),
-    ("macro.head.strong-long", "Всё указывает вверх. Ищем лонг."),
+    ("macro.head.long", "Скорее вверх. Ищем Long."),
+    ("macro.head.strong-long", "Всё указывает вверх. Ищем Long."),
     (
         "macro.headRed.strong-short",
         "Всё указывает вниз, но сегодня не торгуем, только наблюдаем.",
@@ -66,8 +66,8 @@ pub(crate) static THESIS: &[(&str, &str)] = &[
         "macro.headRed.strong-long",
         "Всё указывает вверх, но сегодня не торгуем, только наблюдаем.",
     ),
-    ("macro.more", "Подробнее: уровни, все факторы, группы, фон дня"),
-    ("macro.moreReview", "Подробнее: попадания факторов, статистика, все уроки"),
+    ("macro.more", "Подробнее: уровни, все доводы, группы, фон дня"),
+    ("macro.moreReview", "Подробнее: попадания доводов, статистика, все уроки"),
     ("macro.noVault", "Укажи папку Trading Strategy Assistant: обзоры берутся оттуда."),
     ("macro.factorNoAbout", "Описания пока нет, оно есть в заметке 22."),
     ("macro.factorWeight", "Вес {w} %, сработал на {s} %, дал {p} %"),
@@ -81,8 +81,8 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.ott.test", "тестовый прогон"),
     ("desk.ott.skipped", "План пропущен: {why}"),
     ("desk.ott.window", "Окно {w}: {side}"),
-    ("desk.ott.side.long", "лонг"),
-    ("desk.ott.side.short", "шорт"),
+    ("desk.ott.side.long", "Long"),
+    ("desk.ott.side.short", "Short"),
     ("desk.ott.side.neutral", "торговля внутри IB"),
     ("desk.ott.reach", " до {r}"),
     ("desk.ott.poi", ", цель у {poi}"),
@@ -114,12 +114,12 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.ott.outcome", "Исход окна"),
     ("desk.ott.out.win", "сделка дошла до цели"),
     ("desk.ott.out.be", "безубыток"),
-    ("desk.ott.out.loss", "стоп"),
+    ("desk.ott.out.loss", "Stop Loss"),
     ("desk.ott.out.missed", "ход был, сделки не было"),
     ("desk.ott.out.skip_ok", "сделки не было, и это верно"),
     ("desk.ott.potential", "ход окна давал {r} R"),
     ("desk.ott.deadRule", "Сетап сорвался на правиле {r}"),
-    ("desk.ott.pathVerdict", "Путь стрелки: {v}"),
+    ("desk.ott.pathVerdict", "Траектория: {v}"),
     ("desk.ott.lesson", "Урок: {l}"),
     ("desk.ott.runAt", "План построен {at}"),
     ("desk.ott.agentPlan", "План обзора"),
@@ -199,25 +199,25 @@ pub(crate) static DESK: &[(&str, &str)] = &[
     ("desk.pf.accHead", "за месяц в среднем {avg} %, дней: {n}"),
     (
         "desk.pf.accNote",
-        "Линия показывает точность дня, пунктир показывает среднее за пять дней. Точность складывается из четырёх частей: сторона окна 30 %, точки траектории 30 %, доводы 25 %, близость шкалы к факту 15 %. Часть без данных не считается.",
+        "Линия показывает точность дня, пунктир показывает среднее за пять дней. Точность складывается из четырёх частей: сторона окна 30 %, траектория 30 %, доводы 25 %, перевес 15 %. Часть без данных не считается.",
     ),
     ("desk.pf.accOne", "Пока есть один день с оценкой: {v} %. График появится со второго дня."),
-    ("desk.pf.accNone", "Точность появится после первого вечернего разбора."),
+    ("desk.pf.accNone", "Точность появится после первого итога дня."),
     ("desk.pf.accTip", "{d}: {v} %"),
     ("desk.pf.accWindow", "точность окна {v} %"),
     ("desk.pf.partSide", "сторона"),
     ("desk.pf.partPath", "траектория"),
     ("desk.pf.partArgs", "доводы"),
-    ("desk.pf.partScale", "шкала"),
+    ("desk.pf.partScale", "перевес"),
     ("desk.pf.change", "Что меняю"),
     ("desk.pf.planNeedle", "по плану было {v}"),
-    ("desk.pf.needles", "Сплошная стрелка показывает факт, пунктир показывает план."),
-    ("desk.pf.noFact", "Стрелки факта нет: разбор не записал ход окна."),
+    ("desk.pf.needles", "Сплошной указатель показывает факт, пунктирный показывает план."),
+    ("desk.pf.noFact", "Указателя факта нет: итог дня не записал ход окна."),
     ("desk.pf.argsTitle", "Почему так: что отработало"),
     ("desk.pf.argsHint", "Галочка: довод указал туда, куда пошло окно. Крестик: довод ошибся. Без знака: довод не оценивался."),
     ("desk.pf.ottTitle", "Траектория ОТТ: план и факт"),
     ("desk.pf.ottLegend", "На снимке план нарисован точками, факт синей линией."),
-    ("desk.pf.ottNoReview", "Разбора траектории ещё нет: скилл пишет его в 20:30. Ниже план."),
+    ("desk.pf.ottNoReview", "Сверки плана с фактом ещё нет: скилл пишет её в 20:30. Ниже план."),
     ("desk.pf.ottNone", "Планов траектории за этот день нет."),
     ("desk.pf.colPoint", "Точка"),
     ("desk.pf.colPlan", "План"),
@@ -233,7 +233,7 @@ pub(crate) static DESK: &[(&str, &str)] = &[
         "desk.similar.args",
         "сегодняшние доводы в тот день: {h} из {n}",
     ),
-    ("desk.similar.verdict", "разбор: {x}"),
+    ("desk.similar.verdict", "итог дня: {x}"),
     ("desk.ib.IB1", "до IB1"),
     ("desk.ib.IB2", "до IB2"),
     ("desk.ib.IB", "пробой без IB1"),
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn known_key_is_russian() {
-        assert_eq!(t("macro.gauge"), "Перевес лонг / шорт");
+        assert_eq!(t("macro.gauge"), "Перевес Long / Short");
         assert_eq!(t("desk.month.10"), "октября");
     }
 
@@ -353,7 +353,7 @@ mod tests {
     fn placeholders_are_filled() {
         assert_eq!(
             tf("macro.splitAria", &[("l", &55), ("u", &15), ("s", &30)]),
-            "за лонг 55 %, неясно 15 %, за шорт 30 %"
+            "за Long 55 %, неясно 15 %, за Short 30 %"
         );
         // A variable the string does not use is ignored.
         assert_eq!(tf("macro.long", &[("x", &1)]), "Лонг");

@@ -238,10 +238,20 @@ fn why(ui: &mut Ui, p: &Palette, plan: &OttPlan) {
 /// The indicator's BIAS as a side; `None` when it says nothing.
 fn bias_side(set: &str) -> Option<HumanSide> {
     match set {
-        "Лонг" => Some(HumanSide::Long),
-        "Шорт" => Some(HumanSide::Short),
+        "Лонг" | "Long" => Some(HumanSide::Long),
+        "Шорт" | "Short" => Some(HumanSide::Short),
         "Нет" => Some(HumanSide::Neutral),
         _ => None,
+    }
+}
+
+/// The BIAS as the glossary of 13.12.2026 spells it: the indicator's own
+/// list still says «Лонг» / «Шорт», the screen says Long / Short.
+pub fn bias_label(set: &str) -> &str {
+    match set {
+        "Лонг" => "Long",
+        "Шорт" => "Short",
+        s => s,
     }
 }
 
@@ -258,10 +268,14 @@ pub fn bias_differs(set: &str, desk: HumanSide) -> bool {
 fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<HumanSide>) {
     kit::sub(ui, p, t("desk.ott.indicator"));
     ui.horizontal_wrapped(|ui| {
-        let set = if ind.set.is_empty() { "—" } else { &ind.set };
+        let set = if ind.set.is_empty() {
+            "—"
+        } else {
+            bias_label(&ind.set)
+        };
         let tone = match set {
-            "Лонг" => Tone::Good,
-            "Шорт" => Tone::Bad,
+            "Long" => Tone::Good,
+            "Short" => Tone::Bad,
             _ => Tone::Neutral,
         };
         ui.label(txt(t("desk.ott.bias"), text::MD, p.fg));
@@ -293,7 +307,7 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<Hum
                     "desk.ott.biasDiffers",
                     &[
                         ("desk", &t(&crate::screen::region::human_side_key(d))),
-                        ("set", &ind.set),
+                        ("set", &bias_label(&ind.set)),
                     ],
                 ),
                 text::SM,
@@ -306,7 +320,10 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<Hum
         kit::para(
             ui,
             txt(
-                tf("desk.ott.biasWhy", &[("set", &ind.set), ("why", &why)]),
+                tf(
+                    "desk.ott.biasWhy",
+                    &[("set", &bias_label(&ind.set)), ("why", &why)],
+                ),
                 text::SM,
                 p.fg,
             ),
@@ -315,7 +332,7 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<Hum
         kit::para(
             ui,
             txt(
-                tf("desk.ott.biasNoWhy", &[("set", &ind.set)]),
+                tf("desk.ott.biasNoWhy", &[("set", &bias_label(&ind.set))]),
                 text::SM,
                 p.fg_muted,
             ),

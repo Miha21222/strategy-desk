@@ -35,14 +35,14 @@ pub fn discuss_prompt(
     let s = if s.is_nan() { s } else { s.clamp(1.0, 50.0) };
     let d = date.format("%Y-%m-%d");
     let side_word = match side {
-        Side::Long => "лонг",
-        Side::Short => "шорт",
+        Side::Long => "Long",
+        Side::Short => "Short",
     };
     [
         format!("Довод по шкале ({where_}, регион {region}, день {d}): {}", js::trim(text)),
         format!("Сторона: {side_word} ({}). Доля: {} %.", side.as_str(), js::number_to_string(s)),
         format!(
-            "Ответь своей позицией (согласен / частично / не согласен) с причиной из данных, запиши довод через scale.py discuss --date {d} и скажи, как изменились стрелка и план."
+            "Ответь своей позицией (согласен / частично / не согласен) с причиной из данных, запиши довод через scale.py discuss --date {d} и скажи, как изменились перевес и план."
         ),
     ]
     .join("\n")
@@ -79,8 +79,8 @@ mod tests {
         assert_eq!(
             p,
             "Довод по шкале (Европа, регион eu, день 2026-10-12): DAX у недельного минимума\n\
-             Сторона: лонг (LONG). Доля: 50 %.\n\
-             Ответь своей позицией (согласен / частично / не согласен) с причиной из данных, запиши довод через scale.py discuss --date 2026-10-12 и скажи, как изменились стрелка и план."
+             Сторона: Long (LONG). Доля: 50 %.\n\
+             Ответь своей позицией (согласен / частично / не согласен) с причиной из данных, запиши довод через scale.py discuss --date 2026-10-12 и скажи, как изменились перевес и план."
         );
     }
 
@@ -90,9 +90,9 @@ mod tests {
             let p = discuss_prompt(Region::Us, Side::Short, x, "x", d("2026-10-12"));
             p.lines().nth(1).unwrap().to_owned()
         };
-        assert_eq!(share(0.2), "Сторона: шорт (SHORT). Доля: 1 %.");
-        assert_eq!(share(12.5), "Сторона: шорт (SHORT). Доля: 13 %.");
-        assert_eq!(share(f64::NAN), "Сторона: шорт (SHORT). Доля: NaN %.");
+        assert_eq!(share(0.2), "Сторона: Short (SHORT). Доля: 1 %.");
+        assert_eq!(share(12.5), "Сторона: Short (SHORT). Доля: 13 %.");
+        assert_eq!(share(f64::NAN), "Сторона: Short (SHORT). Доля: NaN %.");
         assert!(
             discuss_prompt(Region::Us, Side::Short, 5.0, "x", d("2026-10-12"))
                 .starts_with("Довод по шкале (США, регион us")

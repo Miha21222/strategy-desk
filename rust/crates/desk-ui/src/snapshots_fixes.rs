@@ -268,7 +268,7 @@ fn the_dialog_opens_from_settings_and_help_and_says_how_it_went() {
     {
         let ui = h.state_mut().report_ui_mut();
         ui.subject = "Шкала не обновилась".into();
-        ui.body = "После 09:30 стрелка стояла на месте".into();
+        ui.body = "После 09:30 шкала стояла на месте".into();
     }
     h.run();
     h.get_by_role_and_label(Role::Button, "Отправить").click();

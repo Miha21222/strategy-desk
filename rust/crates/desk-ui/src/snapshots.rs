@@ -61,10 +61,10 @@ fn gauge_harness(theme: Theme, value: f32) -> Harness<'static, f32> {
 #[test]
 fn gauge_names_value_and_zone() {
     for (v, expect) in [
-        (-80.0, "−80%, сильный шорт"),
+        (-80.0, "−80%, сильный Short"),
         (0.0, "0%, нет перевеса"),
-        (30.0, "+30%, лонг"),
-        (100.0, "+100%, сильный лонг"),
+        (30.0, "+30%, Long"),
+        (100.0, "+100%, сильный Long"),
     ] {
         let mut h = gauge_harness(Theme::Dark, v);
         h.run();
@@ -238,7 +238,7 @@ fn ask_first_shows_only_the_question() {
         "Почему так",
         "Не согласен?",
         "Подробнее",
-        "сильный шорт",
+        "сильный Short",
         "−41%",
         "из 2 верно",
     ] {
@@ -266,7 +266,7 @@ fn peek_opens_the_review_and_marks_the_answer() {
         "Куда смотрит рынок",
         "Траектория ОТТ",
         "Почему так",
-        "Можно торговать, риск 1 %",
+        "Торгуем, риск 1 %",
     ] {
         assert!(has(&h, s), "missing after peek: {s}");
     }
@@ -361,7 +361,7 @@ fn said_day_shows_read_memory_and_every_factor() {
     const { assert!(!crate::settings::DISCUSS) };
     assert!(!has(&h, "Не согласен?"));
     // News and the calendar are on the main screen, not in «Подробнее».
-    assert!(has(&h, "Подробнее: уровни, все факторы, группы, фон дня"));
+    assert!(has(&h, "Подробнее: уровни, все доводы, группы, фон дня"));
     // No similar days until desk-core writes them: no empty card.
     assert!(!has(&h, "Похожие дни"));
 }
@@ -371,10 +371,10 @@ fn sample_similar(date: &str) -> desk_core::vault::Similar {
     let v = serde_json::json!({
         "date": date, "region": "eu", "asof": format!("{date} 09:31"),
         "days": [
-            {"date": "2026-09-08", "score": 0.84, "match": ["пила", "ночь ≥ 0.8 ADR", "стрелка −41"],
+            {"date": "2026-09-08", "score": 0.84, "match": ["боковик", "ход ETH ≥ 0.8 ADR", "перевес −41"],
              "day_move": {"side": "SHORT", "pct_adr": -0.62}, "ib_move": {"side": "SHORT", "reach": "IB1"},
              "verdict": "план дошёл до IB1"},
-            {"date": "2026-08-27", "score": 0.71, "match": ["сняли максимум ночи", "новости за шорт"],
+            {"date": "2026-08-27", "score": 0.71, "match": ["сняли PRE H", "новости за Short"],
              "day_move": {"side": "FLAT", "pct_adr": 0.18}, "ib_move": {"side": "LONG", "reach": "IB"}},
             {"date": "2026-08-13", "score": 0.66, "match": ["понедельник после тренда", "VIX растёт"],
              "day_move": {"side": "SHORT", "pct_adr": -0.91}, "ib_move": {"side": "SHORT", "reach": "IB2"}}
@@ -471,9 +471,9 @@ fn similar_days_card_from_the_sample() {
     for s in [
         "Похожие дни",
         "Вторник, 8 сентября",
-        "совпало: пила · ночь ≥ 0.8 ADR · стрелка −41",
+        "совпало: боковик · ход ETH ≥ 0.8 ADR · перевес −41",
         "день: вниз 0.62 ADR · от IB: вниз до IB1",
-        "разбор: план дошёл до IB1",
+        "итог дня: план дошёл до IB1",
         // 14.09 has scored rows: today's arguments on that day.
         "сегодняшние доводы в тот день:",
         "от IB: вверх пробой без IB1",
@@ -674,7 +674,7 @@ fn ott_card_shows_the_skill_plan() {
     let date = "2026-10-26";
     let raw = serde_json::json!({
         "date": date, "symbol": "ES1!", "run_at": "2026-10-26T15:04:00+02:00",
-        "bias": "Bearish", "summary": "IB шорт до IB1",
+        "bias": "Bearish", "summary": "IB Short до IB1",
         "ib": {"side": "short", "reach": "IB1", "window": "16:30–18:30", "in_adr": false,
                "poi": "POI-3", "why": "IB1 за остатком ADR"},
         "theses": [
@@ -708,7 +708,7 @@ fn ott_card_shows_the_skill_plan() {
     h.run();
     for s in [
         "Траектория ОТТ",
-        "Окно 16:30–18:30: шорт до IB1, цель у POI-3",
+        "Окно 16:30–18:30: Short до IB1, цель у POI-3",
         "цель за остатком ADR",
         "ПУТЬ ПО ТОЧКАМ",
         "POI-1 (ETH H)",
@@ -717,7 +717,7 @@ fn ott_card_shows_the_skill_plan() {
         "не созданы, запусти «IB Setups - алерты.cmd»",
         "ИСХОД ОКНА",
         "сделки не было, и это верно",
-        "Путь стрелки: по плану",
+        "Траектория: по плану",
     ] {
         assert!(has(&h, s), "missing in the ОТТ card: {s}");
     }
@@ -753,7 +753,7 @@ fn full_review_with(
     let date = "2026-09-14";
     let raw = serde_json::json!({
         "date": date, "symbol": "FDAX1!", "run_at": "2026-09-14T09:34:00+03:00",
-        "bias": "Bearish", "summary": "IB шорт до IB1",
+        "bias": "Bearish", "summary": "IB Short до IB1",
         "ib": {"side": "short", "reach": "IB1", "window": "10:00–12:00", "in_adr": true,
                "poi": "POI-2", "why": "IB1 внутри ADR"},
         "theses": [
@@ -770,10 +770,10 @@ fn full_review_with(
     if let Some(v) = day.eu.verdict.as_ref() {
         let mut raw = v.raw().clone();
         raw["card"] = serde_json::json!({
-            "market_state": "Пила, ночь сняла вчерашний максимум и вернулась ниже.",
-            "where": "Шорт от IB к IB1.",
+            "market_state": "Боковик, ETH снял PDH и вернулся ниже.",
+            "where": "Short от IB к IB1.",
             "how": "Вход на возврате к POI-1 после снятия Asia H.",
-            "plan_b": "Если IB вверх, жду ретест и не лонгую против фона.",
+            "plan_b": "Если IB вверх, жду Retest и не открываю Long против фона.",
             "cancel": "Закрепление выше 23480."
         });
         day.eu.verdict = Some(desk_core::vault::Raw::new(raw));
@@ -814,7 +814,7 @@ fn wide_review_pairs_the_bars_and_stacks_the_blocks() {
     // One block: the gauge on the left, the arguments on the right.
     let card = rect_of(&h, "Решение на окно");
     let gauge = rect_of(&h, "Куда смотрит рынок");
-    let head = rect_of(&h, "Всё указывает вниз. Ищем шорт.");
+    let head = rect_of(&h, "Всё указывает вниз. Ищем Short.");
     let why = rect_of(&h, "Почему так");
     assert!(
         card.bottom() < gauge.top(),
@@ -843,7 +843,7 @@ fn narrow_window_stacks_the_review_in_one_column() {
     let (rem, drift) = (rect_of(&h, "Сегодня помни"), rect_of(&h, "Что изменилось"));
     assert!(drift.top() > rem.bottom());
     let gauge = rect_of(&h, "Куда смотрит рынок");
-    let head = rect_of(&h, "Всё указывает вниз. Ищем шорт.");
+    let head = rect_of(&h, "Всё указывает вниз. Ищем Short.");
     let why = rect_of(&h, "Почему так");
     let news = rect_of(&h, "Новости и календарь");
     let ott = rect_of(&h, "Траектория ОТТ");
@@ -916,13 +916,13 @@ fn day_result(width: f32, height: f32) -> Harness<'static, DeskApp> {
     let plan = |key: &str, region: Region, ok_target: bool| {
         let raw = serde_json::json!({
             "date": date, "symbol": format!("{key}1!"), "run_at": "2026-09-14T09:34:00+03:00",
-            "summary": "IB шорт до IB1",
+            "summary": "IB Short до IB1",
             "theses": [{"thesis": "POI-1 (Asia H)", "plan": "23410 к 10:15", "why": "снятие Asia H"}],
             "review": {
                 "verdict": if ok_target { "по плану" } else { "частично по плану" },
                 "summary": "Сторона и первая точка отработали, цель взята на час раньше.",
                 "theses": [
-                    {"thesis": "Окно от IB", "plan": "шорт до IB1", "fact": "шорт, IB1 взят в 11:05", "ok": true},
+                    {"thesis": "Окно от IB", "plan": "Short до IB1", "fact": "Short, IB1 взят в 11:05", "ok": true},
                     {"thesis": "POI-1 (Asia H)", "plan": "23410 к 10:15", "fact": "снят в 10:10, максимум 23404", "ok": true},
                     {"thesis": "Размах сессии", "plan": "0.6 ADR", "fact": "0.9 ADR, ход ушёл дальше цели",
                      "ok": ok_target,
@@ -984,7 +984,7 @@ fn day_result_lays_the_plan_over_the_fact() {
     for s in [
         "Точность анализа",
         "Почему так: что отработало",
-        "Сплошная стрелка показывает факт, пунктир показывает план.",
+        "Сплошной указатель показывает факт, пунктирный показывает план.",
         "Траектория ОТТ: план и факт",
         "FDAX1!",
         "ES1!",
