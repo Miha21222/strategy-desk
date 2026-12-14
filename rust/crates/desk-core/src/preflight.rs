@@ -108,10 +108,15 @@ pub enum TaskId {
     SchedulerUnregister,
     /// «Построить план сейчас»: `strategy-desk run --task plan` by hand (0.5).
     PlanNow,
+    /// «Создать алерты заново» for Europe's pair: `strategy-desk run --task
+    /// alerts --region eu` (0.5.4; the plan left `indicator.alerts` pending).
+    AlertsEu,
+    /// The same for the US pair.
+    AlertsUs,
 }
 
 impl TaskId {
-    pub const ALL: [TaskId; 8] = [
+    pub const ALL: [TaskId; 10] = [
         TaskId::ClaudeInstall,
         TaskId::ClaudeLogin,
         TaskId::ProvisionRuntime,
@@ -120,6 +125,8 @@ impl TaskId {
         TaskId::SchedulerRegister,
         TaskId::SchedulerUnregister,
         TaskId::PlanNow,
+        TaskId::AlertsEu,
+        TaskId::AlertsUs,
     ];
 
     /// The id as the old app spelled it (`provision-runtime`).
@@ -133,6 +140,8 @@ impl TaskId {
             TaskId::SchedulerRegister => "scheduler-register",
             TaskId::SchedulerUnregister => "scheduler-unregister",
             TaskId::PlanNow => "plan-now",
+            TaskId::AlertsEu => "alerts-eu",
+            TaskId::AlertsUs => "alerts-us",
         }
     }
 

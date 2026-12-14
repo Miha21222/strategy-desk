@@ -2094,7 +2094,11 @@ mod tests {
         let logs = paths::logs_dir(&data);
         std::fs::create_dir_all(&logs).unwrap();
         let lock = logs.join("run.lock");
-        std::fs::write(&lock, format!("1 {}", Utc::now().timestamp())).unwrap();
+        std::fs::write(
+            &lock,
+            format!("{} {}", std::process::id(), Utc::now().timestamp()),
+        )
+        .unwrap();
         app.send(Command::InstallUpdate);
         wait_until(&app, "blocked", |s| {
             matches!(

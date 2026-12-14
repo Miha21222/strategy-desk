@@ -3,7 +3,9 @@
 //! The UI never calls into this crate synchronously on the frame path: it sends
 //! a `Command` and renders the latest `Snapshot`. See docs/rust/CONTRACTS.md.
 
+pub mod alerts_run;
 pub mod app;
+pub mod awake;
 pub mod chat;
 pub mod claude;
 pub mod day;
