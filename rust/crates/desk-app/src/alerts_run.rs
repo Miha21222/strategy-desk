@@ -99,6 +99,8 @@ pub fn script_args(
 /// The whole run. Every line goes to `<data>/logs/run-<D>-alerts.log` and to
 /// stdout (the desk shows the last one next to the button).
 pub fn run_alerts(a: AlertsArgs) -> i32 {
+    // Windows must not go back to sleep under a run it woke up for.
+    let _awake = crate::awake::KeepAwake::hold();
     let Some(data) = paths::data_dir(a.data_dir.as_deref()) else {
         eprintln!("strategy-desk run: no data folder on this system");
         return 1;

@@ -187,6 +187,8 @@ impl Log {
 /// Every step is also a journal line (target `desk_app::run`, CONTRACTS
 /// «Журнал работы»); the `run-<D>-<w>.log` above stays what it was.
 pub fn run(a: RunArgs<'_>) -> i32 {
+    // Windows must not go back to sleep under a run it woke up for.
+    let _awake = crate::awake::KeepAwake::hold();
     let t0 = std::time::Instant::now();
     tracing::info!(
         window = a.window.as_str(),

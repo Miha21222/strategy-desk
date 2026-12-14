@@ -291,6 +291,8 @@ pub fn claude_args(prompt: String) -> Vec<String> {
 }
 
 pub fn run_plan(a: PlanArgs<'_>) -> i32 {
+    // Windows must not go back to sleep under a run it woke up for.
+    let _awake = crate::awake::KeepAwake::hold();
     let t0 = std::time::Instant::now();
     let Some(data) = paths::data_dir(a.data_dir.as_deref()) else {
         eprintln!("strategy-desk run: no data folder on this system");

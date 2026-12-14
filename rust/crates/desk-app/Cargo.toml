@@ -40,6 +40,7 @@ flate2 = "1"
 # schannel costs next to nothing and sees an antivirus's or a company's root.
 # Elsewhere (dev, CI tests on Linux): rustls with the platform verifier.
 [target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 [target.'cfg(not(windows))'.dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
