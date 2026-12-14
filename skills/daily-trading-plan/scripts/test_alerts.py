@@ -43,6 +43,10 @@ def script(*answers):
 
 
 NOPAUSE = lambda s: None
+repairs = []
+REPAIR = lambda region: repairs.append(region)
+_main = m.main
+m.main = lambda argv, runner, pause=NOPAUSE: _main(argv, runner, pause, REPAIR)
 
 ARGS = ["--date", D, "--region", "eu", "--state", STATE]
 
@@ -74,6 +78,19 @@ assert get("FDAX")["indicator"]["alerts"] == "ok" and get("FESX")["indicator"]["
 # 3b) FESX fails twice: FDAX says ok, FESX says fail, the code stays 4
 assert m.main(ARGS, script((4, ["FDAX1!"]), (4, [])), NOPAUSE) == 4
 assert get("FDAX")["indicator"]["alerts"] == "ok" and get("FESX")["indicator"]["alerts"] == "fail"
+
+# 3d) both charts came back as FDAX (14.12.2026): the tool says 0 and «2 of 2», we do not believe it;
+#     the tab is repaired and both symbols are run again (FDAX to drop its doubled alert)
+calls.clear(); repairs.clear()
+assert m.main(ARGS, script((0, ["FDAX1!", "FDAX1!"]), (0, ["FDAX1!", "FESX1!"])), NOPAUSE) == 0
+assert [c[2] for c in calls] == [["FDAX1!", "FESX1!"], ["FDAX1!", "FESX1!"]] and repairs == ["eu"]
+assert get("FDAX")["indicator"]["alerts"] == "ok" and get("FESX")["indicator"]["alerts"] == "ok"
+#     the repair did not help: nobody is told «created»
+assert m.main(ARGS, script((0, ["FDAX1!", "FDAX1!"]), (0, ["FDAX1!", "FDAX1!"])), NOPAUSE) == 4
+assert get("FDAX")["indicator"]["alerts"] == "fail" and get("FESX")["indicator"]["alerts"] == "fail"
+#     a clean run needs no repair
+repairs.clear()
+assert m.main(ARGS, runner(0), NOPAUSE) == 0 and repairs == []
 
 # 3c) TradingView came into focus before the second try: the made one stays ok, the code says «not all»
 assert m.main(ARGS, script((4, ["FDAX1!"]), (3, [])), NOPAUSE) == 4

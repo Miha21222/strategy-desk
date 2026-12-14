@@ -3,7 +3,9 @@
 Strategy Desk starts it from the button next to «Алерты» when the plan run could not create the alerts
 (TradingView was in focus, or the tool failed). It runs `ib-alerts.ps1 -Auto -Symbols <pair>` and sets
 `indicator.alerts` ("ok" | "pending" | "fail") and `indicator.alerts_at` in `ott_<date>_<KEY>.json` of the pair.
-A chart whose alert dialog did not open gets one more try; with code 4 each plan file says what its own chart got.
+Success is one fresh alert per symbol of the plan, counted from the tool's lines, not from its «made N of N».
+A symbol that got none (the dialog did not open, or the tab came back with one symbol on both charts) or two gets one
+more try after `tv_tab.py repair`; with code 4 each plan file says what its own chart got.
 Nothing else in the plan is touched; a plan file without an `indicator` block is left alone.
 
 usage: <venv python> -B tv_alerts.py --date 2026-12-14 --region eu --state <vault>/indices-kb/state
@@ -67,7 +69,7 @@ def mark(path: str, status: str, at: str) -> bool:
 
 
 def run_tool(tool: str, port: int, symbols: list[str]) -> tuple[int, list[str]]:
-    """Run ib-alerts.ps1 for these symbols; its lines go on to our stdout. Returns (exit code, symbols it created)."""
+    """Run ib-alerts.ps1 for these symbols; its lines go on to our stdout. Returns (exit code, the symbol of every alert it created: a symbol twice = two charts carry it)."""
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tool,
            "-Auto", "-Port", str(port), "-Symbols", ",".join(symbols)]
     made: list[str] = []
@@ -85,8 +87,8 @@ def run_tool(tool: str, port: int, symbols: list[str]) -> tuple[int, list[str]]:
                 print(line)
                 sys.stdout.flush()
             for s in symbols:
-                if f"{s}: алерт создан" in line and s not in made:
-                    made.append(s)
+                if f"{s}: алерт создан" in line:
+                    made.append(s)  # twice = two charts carry this symbol
         code = p.wait()
     finally:
         timer.cancel()
@@ -96,28 +98,44 @@ def run_tool(tool: str, port: int, symbols: list[str]) -> tuple[int, list[str]]:
 RETRY_PAUSE = 8  # seconds: a chart that has just opened may not show the alert dialog yet (14.12.2026)
 
 
-def create(runner, tool: str, port: int, symbols: list[str], pause=time.sleep) -> tuple[int, list[str]]:
-    """One run, and one more for the charts the first run could not do (code 4 only)."""
+def repair_tab(region: str) -> None:
+    """After a restart TradingView may restore both charts of the agent tab with one symbol (14.12.2026: two FDAX
+    alerts, none for FESX, and the tool said «2 of 2»). The plan run repairs the tab at its start; so do we."""
+    try:
+        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "tv_tab.py"), "repair", region],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=120)
+        last = [x for x in (r.stdout or "").splitlines() if x.strip()]
+        print("Графики окна: " + (last[-1].strip() if last else f"tv_tab.py repair, код {r.returncode}"))
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"Не удалось проверить графики окна: {e}")
+    sys.stdout.flush()
+
+
+def create(runner, tool: str, port: int, symbols: list[str], region: str = "", pause=time.sleep, repair=repair_tab) -> tuple[int, list[str]]:
+    """One run, and one more for the symbols that did not get exactly one alert. Returns (code, symbols that have
+    exactly one fresh alert). The tool's own «made N of N» is not trusted: it counts charts, not symbols."""
     code, made = runner(tool, port, symbols)
-    left = [s for s in symbols if s not in made]
-    if code == 4 and left:
-        print(f"Не создано: {', '.join(left)}. Пробую ещё раз.")
+    if code not in (0, 4):
+        return code, []
+    good = [s for s in symbols if made.count(s) == 1]
+    left = [s for s in symbols if s not in good]
+    if left:
+        twice = [s for s in left if made.count(s) > 1]
+        print(f"Не создано: {', '.join(left)}." + (f" Два графика с одним тикером: {', '.join(twice)}." if twice else "") + " Пробую ещё раз.")
         sys.stdout.flush()
+        repair(region)
         pause(RETRY_PAUSE)
+        # The tool deletes the old alerts of the symbols it is given: a doubled symbol is cleaned up by its own rerun.
         code2, made2 = runner(tool, port, left)
-        made += [s for s in made2 if s not in made]
-        if code2 in (0, 4):
-            code = 0 if all(s in made for s in symbols) else 4
-        else:
-            code = code2 if not made else 4
-    return code, made
+        good += [s for s in left if code2 in (0, 4) and made2.count(s) == 1]
+    return (0 if len(good) == len(symbols) else 4), good
 
 
 def now_iso() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def main(argv=None, runner=run_tool, pause=time.sleep) -> int:
+def main(argv=None, runner=run_tool, pause=time.sleep, repair=repair_tab) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", required=True)
     ap.add_argument("--region", required=True, choices=sorted(PAIRS))
@@ -141,7 +159,7 @@ def main(argv=None, runner=run_tool, pause=time.sleep) -> int:
     symbols = [s for s, _ in files]
     print(f"Создаю алерты: {', '.join(symbols)} (порт {a.port})")
     sys.stdout.flush()
-    code, made = create(runner, tool, a.port, symbols, pause)
+    code, made = create(runner, tool, a.port, symbols, a.region, pause, repair)
     at = now_iso()
     for sym, path in files:
         # Code 4: the charts that got their alert say so, the rest failed.
