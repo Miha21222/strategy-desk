@@ -3,12 +3,13 @@
 Strategy Desk starts it from the button next to «Алерты» when the plan run could not create the alerts
 (TradingView was in focus, or the tool failed). It runs `ib-alerts.ps1 -Auto -Symbols <pair>` and sets
 `indicator.alerts` ("ok" | "pending" | "fail") and `indicator.alerts_at` in `ott_<date>_<KEY>.json` of the pair.
+A chart whose alert dialog did not open gets one more try; with code 4 each plan file says what its own chart got.
 Nothing else in the plan is touched; a plan file without an `indicator` block is left alone.
 
 usage: <venv python> -B tv_alerts.py --date 2026-12-14 --region eu --state <vault>/indices-kb/state
                                      [--port 9223] [--tool <path>/ib-alerts.ps1]
 exit: the tool's code (0 created, 3 TradingView in focus, 4 some not created, 1 error), 2 = nothing to run."""
-import argparse, datetime, json, os, subprocess, sys
+import argparse, datetime, json, os, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PAIRS = {"eu": [("FDAX", "FDAX1!"), ("FESX", "FESX1!")], "us": [("ES", "ES1!"), ("NQ", "NQ1!")]}
@@ -65,24 +66,58 @@ def mark(path: str, status: str, at: str) -> bool:
         return False
 
 
-def run_tool(tool: str, port: int, symbols: list[str]) -> int:
+def run_tool(tool: str, port: int, symbols: list[str]) -> tuple[int, list[str]]:
+    """Run ib-alerts.ps1 for these symbols; its lines go on to our stdout. Returns (exit code, symbols it created)."""
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tool,
            "-Auto", "-Port", str(port), "-Symbols", ",".join(symbols)]
+    made: list[str] = []
     try:
-        return subprocess.run(cmd, timeout=600).returncode
-    except subprocess.TimeoutExpired:
-        print("ib-alerts.ps1 не завершился за 10 минут")
-        return 1
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     except OSError as e:
         print(f"powershell не запустился: {e}")
-        return 1
+        return 1, made
+    timer = threading.Timer(600, p.kill)
+    timer.start()
+    try:
+        for line in p.stdout:
+            line = line.rstrip()
+            if line:
+                print(line)
+                sys.stdout.flush()
+            for s in symbols:
+                if f"{s}: алерт создан" in line and s not in made:
+                    made.append(s)
+        code = p.wait()
+    finally:
+        timer.cancel()
+    return code, made
+
+
+RETRY_PAUSE = 8  # seconds: a chart that has just opened may not show the alert dialog yet (14.12.2026)
+
+
+def create(runner, tool: str, port: int, symbols: list[str], pause=time.sleep) -> tuple[int, list[str]]:
+    """One run, and one more for the charts the first run could not do (code 4 only)."""
+    code, made = runner(tool, port, symbols)
+    left = [s for s in symbols if s not in made]
+    if code == 4 and left:
+        print(f"Не создано: {', '.join(left)}. Пробую ещё раз.")
+        sys.stdout.flush()
+        pause(RETRY_PAUSE)
+        code2, made2 = runner(tool, port, left)
+        made += [s for s in made2 if s not in made]
+        if code2 in (0, 4):
+            code = 0 if all(s in made for s in symbols) else 4
+        else:
+            code = code2 if not made else 4
+    return code, made
 
 
 def now_iso() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def main(argv=None, runner=run_tool) -> int:
+def main(argv=None, runner=run_tool, pause=time.sleep) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--date", required=True)
     ap.add_argument("--region", required=True, choices=sorted(PAIRS))
@@ -106,10 +141,11 @@ def main(argv=None, runner=run_tool) -> int:
     symbols = [s for s, _ in files]
     print(f"Создаю алерты: {', '.join(symbols)} (порт {a.port})")
     sys.stdout.flush()
-    code = runner(tool, a.port, symbols)
-    status, at = status_of(code), now_iso()
-    for _, path in files:
-        mark(path, status, at)
+    code, made = create(runner, tool, a.port, symbols, pause)
+    at = now_iso()
+    for sym, path in files:
+        # Code 4: the charts that got their alert say so, the rest failed.
+        mark(path, "ok" if code == 4 and sym in made else status_of(code), at)
     print(SAY.get(code, f"ib-alerts.ps1 завершился с кодом {code}. Подробности в выводе выше."))
     return code
 

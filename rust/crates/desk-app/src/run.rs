@@ -131,16 +131,34 @@ impl RunLock {
     }
 }
 
-/// The lock is held by a run that may still be going (not a crashed one's).
+/// The lock is held by a run that may still be going (not a crashed one's):
+/// young enough, and its process is still there. A run killed by a restart
+/// or by the shell leaves the file behind; without the pid check it blocked
+/// every plan run for two hours (found 14.12.2026).
 fn lock_is_live(path: &Path, now: DateTime<Utc>, ttl: Duration) -> bool {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| {
-            t.split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<i64>().ok())
-        })
-        .is_some_and(|at| now.timestamp() - at <= ttl.as_secs() as i64 + 600)
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let mut parts = text.split_whitespace();
+    let pid = parts.next().and_then(|s| s.parse::<u32>().ok());
+    let young = parts
+        .next()
+        .and_then(|s| s.parse::<i64>().ok())
+        .is_some_and(|at| now.timestamp() - at <= ttl.as_secs() as i64 + 600);
+    young && pid.is_none_or(pid_alive)
+}
+
+/// Is a process with this id running now?
+fn pid_alive(pid: u32) -> bool {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    let pid = Pid::from_u32(pid);
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    sys.process(pid).is_some()
 }
 
 /// A scheduled `strategy-desk run` is in progress (the updater must not
@@ -505,6 +523,25 @@ pub(crate) fn drive(d: &Drive<'_>, log: &mut Log, t0: std::time::Instant) -> i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lock left by a killed run (14.12.2026) is not live, however young.
+    #[test]
+    fn a_lock_of_a_dead_process_is_taken_over() {
+        let t = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        // No process has this id.
+        std::fs::write(
+            t.path().join("plan.lock"),
+            format!("{} {}", u32::MAX - 7, now.timestamp()),
+        )
+        .unwrap();
+        let ttl = Duration::from_secs(7200);
+        assert!(!lock_is_live(&t.path().join("plan.lock"), now, ttl));
+        let _lock = RunLock::take_named(t.path(), "plan.lock", now, ttl).expect("taken over");
+        // Our own lock is live, and nobody else gets it.
+        assert!(lock_is_live(&t.path().join("plan.lock"), now, ttl));
+        assert!(RunLock::take_named(t.path(), "plan.lock", now, ttl).is_none());
+    }
     use crate::secrets::MemoryStore;
     use chrono::TimeZone;
     use desk_core::settings::Settings;
@@ -678,11 +715,13 @@ mod tests {
         assert!(log.contains("no TradingView sessionid"), "{log}");
         // A fresh lock of another run: this one leaves without work.
         let lock = paths::logs_dir(r.data.path()).join("run.lock");
-        std::fs::write(&lock, format!("999 {}", at(9, 30).timestamp())).unwrap();
+        // A live process's (ours): a dead pid's lock is taken over.
+        let me = std::process::id();
+        std::fs::write(&lock, format!("{me} {}", at(9, 30).timestamp())).unwrap();
         assert_eq!(run(args(&SOME)), 0);
         assert!(!r.out.exists());
         // A lock from yesterday is a crashed run's: taken over, and released after.
-        std::fs::write(&lock, format!("999 {}", at(9, 30).timestamp() - 86_400)).unwrap();
+        std::fs::write(&lock, format!("{me} {}", at(9, 30).timestamp() - 86_400)).unwrap();
         assert_eq!(run(args(&SOME)), 0);
         assert!(r.out.exists());
         assert!(!lock.exists());

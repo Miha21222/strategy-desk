@@ -24,12 +24,25 @@ def get(key):
 calls = []
 
 
-def runner(code):
+def runner(code, made=None):
+    """Every call answers `code`; `made` = the symbols it reports as created (all of them on 0)."""
     def run(tool, port, symbols):
         calls.append((os.path.basename(tool), port, list(symbols)))
-        return code
+        return code, list(symbols) if code == 0 else [x for x in (made or []) if x in symbols]
     return run
 
+
+def script(*answers):
+    """A runner that answers call by call: (code, made)."""
+    it = iter(answers)
+
+    def run(tool, port, symbols):
+        calls.append((os.path.basename(tool), port, list(symbols)))
+        return next(it)
+    return run
+
+
+NOPAUSE = lambda s: None
 
 ARGS = ["--date", D, "--region", "eu", "--state", STATE]
 
@@ -48,7 +61,23 @@ assert not os.path.exists(os.path.join(STATE, f"ott_{D}_FDAX.json.tmp"))
 
 # 3) TradingView in focus: pending, code 3; a failure: fail, the code passes through
 assert m.main(ARGS, runner(3)) == 3 and get("FDAX")["indicator"]["alerts"] == "pending"
-assert m.main(ARGS, runner(4)) == 4 and get("FESX")["indicator"]["alerts"] == "fail"
+calls.clear()
+assert m.main(ARGS, runner(4), NOPAUSE) == 4 and get("FESX")["indicator"]["alerts"] == "fail"
+assert [c[2] for c in calls] == [["FDAX1!", "FESX1!"], ["FDAX1!", "FESX1!"]]  # one more try, no third
+
+# 3a) the first run makes FDAX only (14.12.2026): the second run takes FESX alone, and both end ok
+calls.clear()
+assert m.main(ARGS, script((4, ["FDAX1!"]), (0, ["FESX1!"])), NOPAUSE) == 0
+assert [c[2] for c in calls] == [["FDAX1!", "FESX1!"], ["FESX1!"]]
+assert get("FDAX")["indicator"]["alerts"] == "ok" and get("FESX")["indicator"]["alerts"] == "ok"
+
+# 3b) FESX fails twice: FDAX says ok, FESX says fail, the code stays 4
+assert m.main(ARGS, script((4, ["FDAX1!"]), (4, [])), NOPAUSE) == 4
+assert get("FDAX")["indicator"]["alerts"] == "ok" and get("FESX")["indicator"]["alerts"] == "fail"
+
+# 3c) TradingView came into focus before the second try: the made one stays ok, the code says «not all»
+assert m.main(ARGS, script((4, ["FDAX1!"]), (3, [])), NOPAUSE) == 4
+assert get("FDAX")["indicator"]["alerts"] == "ok" and get("FESX")["indicator"]["alerts"] == "fail"
 assert m.main(ARGS, runner(1)) == 1 and get("FDAX")["indicator"]["alerts"] == "fail"
 
 # 4) a plan without an indicator block (skipped day) is not a reason to touch alerts

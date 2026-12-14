@@ -313,7 +313,8 @@ fn another_run_in_progress_is_exit_0_without_work() {
     std::fs::create_dir_all(r.data().join("logs")).unwrap();
     std::fs::write(
         r.data().join("logs").join("run.lock"),
-        format!("999 {}", Utc::now().timestamp()),
+        // A live process's lock (this test's): a dead pid's would be taken over.
+        format!("{} {}", std::process::id(), Utc::now().timestamp()),
     )
     .unwrap();
     let out = run(r
