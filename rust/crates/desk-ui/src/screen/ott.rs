@@ -58,7 +58,12 @@ pub fn card(
             }
         }
         let plan = &ott.plans[*tab];
-        if plan_body(ui, p, plan, ott, desk_side, tex, snap, out) {
+        // «Создать алерты заново»: today only, and not under a chat turn.
+        let alerts = can_run.then_some(match region {
+            Region::Eu => TaskId::AlertsEu,
+            Region::Us => TaskId::AlertsUs,
+        });
+        if plan_body(ui, p, plan, ott, desk_side, alerts, tex, snap, out) {
             open = ott.shot_index(&plan.key);
         }
     });
@@ -93,6 +98,7 @@ fn plan_body(
     plan: &OttPlan,
     ott: &Ott,
     desk_side: Option<HumanSide>,
+    alerts: Option<TaskId>,
     tex: &mut ShotTextures,
     snap: &Snapshot,
     out: &mut Vec<Command>,
@@ -153,7 +159,7 @@ fn plan_body(
         });
     }
     if let Some(ind) = &plan.indicator {
-        indicator(ui, p, ind, desk_side);
+        indicator(ui, p, ind, desk_side, alerts, snap, out);
     }
     if !plan.run_at.is_empty() {
         ui.label(txt(
@@ -262,7 +268,15 @@ pub fn bias_differs(set: &str, desk: HumanSide) -> bool {
     bias_side(set).is_some_and(|b| norm(b) != norm(desk))
 }
 
-fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<HumanSide>) {
+fn indicator(
+    ui: &mut Ui,
+    p: &Palette,
+    ind: &OttIndicator,
+    desk_side: Option<HumanSide>,
+    rerun: Option<TaskId>,
+    snap: &Snapshot,
+    out: &mut Vec<Command>,
+) {
     kit::sub(ui, p, t("desk.ott.indicator"));
     ui.horizontal_wrapped(|ui| {
         let set = if ind.set.is_empty() {
@@ -341,10 +355,41 @@ fn indicator(ui: &mut Ui, p: &Palette, ind: &OttIndicator, desk_side: Option<Hum
         "fail" => (t("desk.ott.alerts.fail"), Tone::Bad),
         _ => (t("desk.ott.alerts.none"), Tone::Neutral),
     };
+    // Owner's ask of 14.12.2026: alerts that were not created are created
+    // again from here, not by a `.cmd` file in the skill's folder.
+    let rerun = rerun.filter(|_| ind.alerts != "ok");
+    let task = rerun.and_then(|id| snap.tasks.get(id));
+    let running = task.is_some_and(|x| x.running);
     ui.horizontal_wrapped(|ui| {
         ui.label(txt(t("desk.ott.alerts"), text::MD, p.fg));
-        kit::chip(ui, p, alerts, tone, text::SM);
+        if running {
+            kit::chip(ui, p, t("desk.ott.alerts.running"), Tone::Accent, text::SM);
+        } else {
+            kit::chip(ui, p, alerts, tone, text::SM);
+        }
+        if let Some(id) = rerun {
+            if kit::button(ui, p, t("desk.ott.alerts.rerun"), false, !running).clicked() {
+                out.push(Command::RunTask(id));
+            }
+        }
     });
+    if let Some(x) = task.filter(|x| !x.running && x.ok == Some(false)) {
+        // The run's own last line says what happened (TradingView in focus,
+        // a plan run in progress, no plan yet).
+        let last = x
+            .lines
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty())
+            .unwrap_or(t("desk.ott.alerts.rerunFailed"));
+        kit::para(ui, txt(last, text::SM, p.warn));
+    } else if rerun.is_some() && !running {
+        kit::para(
+            ui,
+            txt(t("desk.ott.alerts.rerunHint"), text::SM, p.fg_muted),
+        );
+    }
     if ind.confidence == "low" {
         let why = if ind.confidence_why.is_empty() {
             t("desk.ott.lowConf").to_owned()

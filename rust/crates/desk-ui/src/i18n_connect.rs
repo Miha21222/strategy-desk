@@ -119,6 +119,8 @@ pub(crate) static CONNECT: &[(&str, &str)] = &[
     ("conn.taskName.vault-create", "Папка проекта из шаблона"),
     ("conn.taskName.session-check", "Проверка сессии"),
     ("conn.taskName.plan-now", "План дня"),
+    ("conn.taskName.alerts-eu", "Алерты Европы"),
+    ("conn.taskName.alerts-us", "Алерты США"),
     ("conn.taskName.scheduler-register", "Включение расписания"),
     ("conn.taskName.scheduler-unregister", "Снятие расписания"),
     ("status.unknown", "ещё не проверяли"),

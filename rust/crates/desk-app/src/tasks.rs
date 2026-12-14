@@ -36,6 +36,7 @@ pub fn timeout(id: TaskId) -> Duration {
         TaskId::SchedulerRegister => min(2),
         TaskId::SchedulerUnregister => min(1),
         TaskId::PlanNow => min(125),
+        TaskId::AlertsEu | TaskId::AlertsUs => min(12),
     }
 }
 
@@ -344,6 +345,30 @@ pub fn plan(id: TaskId, c: &PlanCtx<'_>) -> Result<Plan, &'static str> {
                     )
                     .as_str()
                     .into(),
+                ],
+            };
+            Ok(Plan::Spawn {
+                shown: spec.display(),
+                spec,
+                env: BTreeMap::new(),
+                cwd,
+                stdin: false,
+                after: After::Nothing,
+                fetch: None,
+            })
+        }
+        TaskId::AlertsEu | TaskId::AlertsUs => {
+            // The skill's `tv_alerts.py` through the desk's own headless run
+            // (`alerts_run`); it writes `indicator.alerts`, the watcher redraws.
+            let exe = c.exe.ok_or("task.refused.no_exe")?;
+            let spec = SpawnSpec {
+                program: exe.to_path_buf(),
+                args: vec![
+                    "run".into(),
+                    "--task".into(),
+                    "alerts".into(),
+                    "--region".into(),
+                    if id == TaskId::AlertsEu { "eu" } else { "us" }.into(),
                 ],
             };
             Ok(Plan::Spawn {

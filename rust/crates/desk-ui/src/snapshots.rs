@@ -715,7 +715,7 @@ fn ott_card_shows_the_skill_plan() {
         "POI-1 (ETH H)",
         "выше 7293",
         "ИНДИКАТОР IB SETUPS",
-        "не созданы, запусти «IB Setups - алерты.cmd»",
+        "не созданы",
     ] {
         assert!(has(&h, s), "missing in the ОТТ card: {s}");
     }
@@ -730,6 +730,101 @@ fn ott_card_shows_the_skill_plan() {
                 .output_path(concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots")),
         );
     }
+}
+
+/// Owner's ask of 14.12.2026: alerts the plan run could not create are
+/// created again from the card. Today only (the real clock, as `is_today`).
+#[test]
+fn alerts_that_were_not_created_are_created_again_from_the_card() {
+    let today = chrono::Utc::now()
+        .with_timezone(&desk_core::windows::KYIV)
+        .date_naive();
+    let date = today.format("%Y-%m-%d").to_string();
+    let card = |alerts: &str, on: chrono::NaiveDate, task: Option<desk_app::tasks::TaskState>| {
+        let raw = serde_json::json!({
+            "date": date, "symbol": "ES1!", "run_at": format!("{date}T15:40:00+02:00"),
+            "bias": "Bearish", "summary": "IB Short до IB1",
+            "indicator": {"set": "Short", "day": "Пн", "by": "skill", "alerts": alerts}
+        });
+        let plan = desk_core::ott::normalize_plan(&raw, &date, "ES").unwrap();
+        let mut snap = demo_snapshot(on);
+        let mut day = (**snap.day.as_ref().unwrap()).clone();
+        day.us.ott = desk_core::ott::build(vec![plan], &date, Region::Us);
+        snap.day = Some(Arc::new(day));
+        if let Some(t) = task {
+            snap.tasks = Arc::new(desk_app::tasks::TasksView {
+                tasks: [(desk_app::tasks::TaskId::AlertsUs, t)].into(),
+            });
+        }
+        let ctx = egui::Context::default();
+        let clock = Clock::Fixed(parse_now(TODAY).unwrap());
+        let mut app = DeskApp::new(&ctx, clock, None, Some(demo_vault()));
+        app.set_snapshot(snap);
+        app.textures_mut().sync = true;
+        let s = app.screen_mut();
+        s.go(on);
+        s.win = Some(WindowId::Us);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280.0, 2600.0))
+            .with_theme(Theme::Dark)
+            .with_context_setup(setup)
+            .build_ui_state(|ui, app: &mut DeskApp| app.draw(ui), app);
+        h.run();
+        if has(&h, "Показать обзор без ответа") {
+            h.get_by_label("Показать обзор без ответа").click();
+            h.run();
+        }
+        h
+    };
+    let sent = |h: &Harness<'_, DeskApp>| {
+        h.state()
+            .sent
+            .iter()
+            .filter(|c| matches!(c, Command::RunTask(desk_app::tasks::TaskId::AlertsUs)))
+            .count()
+    };
+
+    // Not created: the button is there and names the US pair's task.
+    let mut h = card("pending", today, None);
+    assert!(has(&h, "не созданы") && has(&h, "Создать заново"));
+    h.get_by_label("Создать заново").click();
+    h.run();
+    assert_eq!(sent(&h), 1);
+    // The picture carries today's date: a preview by hand, not a snapshot.
+    if std::env::var_os("DESK_OTT_PREVIEW").is_some() {
+        h.snapshot_options(
+            "alerts_rerun_preview",
+            &egui_kittest::SnapshotOptions::new()
+                .output_path(concat!(env!("CARGO_MANIFEST_DIR"), "/snapshots")),
+        );
+    }
+
+    // Created, or another day: nothing to press.
+    assert!(!has(&card("ok", today, None), "Создать заново"));
+    assert!(!has(
+        &card("pending", today - chrono::Duration::days(1), None),
+        "Создать заново"
+    ));
+
+    // Running: the chip says so. Failed: the run's last line is shown.
+    let running = desk_app::tasks::TaskState {
+        running: true,
+        ..Default::default()
+    };
+    assert!(has(&card("pending", today, Some(running)), "создаю…"));
+    let failed = desk_app::tasks::TaskState {
+        ok: Some(false),
+        lines: [
+            "Создаю алерты: ES1!, NQ1!\n",
+            "Окно TradingView сейчас в фокусе.\n",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        ..Default::default()
+    };
+    let h = card("pending", today, Some(failed));
+    assert!(has(&h, "Окно TradingView сейчас в фокусе."));
 }
 
 /// The window review in full (owner's request of 10.12.2026): the decision

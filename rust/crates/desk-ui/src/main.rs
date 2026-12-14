@@ -155,6 +155,18 @@ fn main() -> ExitCode {
             }
             ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
+        Ok(Cli::Alerts { region, date }) => {
+            let code = desk_app::alerts_run::run_alerts(desk_app::alerts_run::AlertsArgs {
+                region,
+                date,
+                now: chrono::Utc::now(),
+                data_dir: desk_app::paths::data_dir_from_env(),
+                python: None,
+                skill_src: None,
+                skill_dst: None,
+            });
+            ExitCode::from(u8::try_from(code).unwrap_or(1))
+        }
         Ok(Cli::Help) => {
             println!("{USAGE}");
             ExitCode::SUCCESS
