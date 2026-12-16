@@ -1,4 +1,4 @@
-//! A window of the day, 09:30 Europe / 16:00 USA (`RegionView` of
+//! A window of the day, 09:00 Europe / 15:40 USA (`RegionView` of
 //! `MacroDesk.tsx`): «Твой взгляд», the memory, «Куда смотрит рынок»,
 //! «Что делать», «Почему так» (every factor), «Не согласен?», and «Подробнее».
 

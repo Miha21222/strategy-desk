@@ -883,11 +883,11 @@ mod tests {
         );
         assert_eq!(
             window_text("macro.agentIdle.us", WindowId::Us, date),
-            "Обзор США придёт сам в 15:00. Можно запустить сейчас."
+            "Обзор США придёт сам в 14:40. Можно запустить сейчас."
         );
         assert_eq!(
             window_text("macro.agentIdle.us", WindowId::Us, d("2026-09-14")),
-            "Обзор США придёт сам в 16:00. Можно запустить сейчас."
+            "Обзор США придёт сам в 15:40. Можно запустить сейчас."
         );
         assert_eq!(
             window_text("macro.agentIdle.review", WindowId::Review, date),

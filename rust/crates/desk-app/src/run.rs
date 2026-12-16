@@ -661,7 +661,7 @@ mod tests {
         let code = run(RunArgs {
             window: WindowId::Eu,
             date: None,
-            now: at(9, 31),
+            now: at(9, 1),
             data_dir: Some(r.data.path().to_path_buf()),
             secrets: &secrets,
             claude: launch("ok", &r.out),
@@ -695,7 +695,7 @@ mod tests {
         let args = |secrets: &'static MemoryStore| RunArgs {
             window: WindowId::Eu,
             date: NaiveDate::from_ymd_opt(2026, 11, 26),
-            now: at(9, 31),
+            now: at(9, 1),
             data_dir: Some(r.data.path().to_path_buf()),
             secrets,
             claude: launch("ok", &r.out),
@@ -717,11 +717,11 @@ mod tests {
         let lock = paths::logs_dir(r.data.path()).join("run.lock");
         // A live process's (ours): a dead pid's lock is taken over.
         let me = std::process::id();
-        std::fs::write(&lock, format!("{me} {}", at(9, 30).timestamp())).unwrap();
+        std::fs::write(&lock, format!("{me} {}", at(9, 0).timestamp())).unwrap();
         assert_eq!(run(args(&SOME)), 0);
         assert!(!r.out.exists());
         // A lock from yesterday is a crashed run's: taken over, and released after.
-        std::fs::write(&lock, format!("{me} {}", at(9, 30).timestamp() - 86_400)).unwrap();
+        std::fs::write(&lock, format!("{me} {}", at(9, 0).timestamp() - 86_400)).unwrap();
         assert_eq!(run(args(&SOME)), 0);
         assert!(r.out.exists());
         assert!(!lock.exists());
@@ -733,7 +733,7 @@ mod tests {
         let code = run(RunArgs {
             window: WindowId::Us,
             date: None,
-            now: at(9, 31),
+            now: at(9, 1),
             data_dir: Some(r.data.path().to_path_buf()),
             secrets: &MemoryStore::default(),
             claude: launch("ok", &r.out),
