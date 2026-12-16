@@ -63,8 +63,11 @@ pub fn register_script(exe: &Path, runs: &[PlannedRun], plan: bool) -> String {
         "$ProgressPreference = 'SilentlyContinue'".to_string(),
     ];
     lines.extend(remove_all());
-    // Late (asleep at the minute) still starts; `run` then asks `due_window`.
-    lines.push("$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)".into());
+    // The job wakes the PC at its minute: a review that starts more than
+    // `TOLERANCE` late is not its window's any more and does nothing (the
+    // logs of 01-16.12.2026: six reviews lost to a sleeping PC). Late (off at
+    // the minute) still starts; `run` then asks `due_window`.
+    lines.push("$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)".into());
     for w in WindowId::ALL {
         let mine: Vec<&PlannedRun> = runs.iter().filter(|r| r.window == w).collect();
         if mine.is_empty() {
@@ -273,6 +276,19 @@ mod tests {
             s.contains("SetEnvironmentVariable('TV_SESSIONID', $null, 'User')"),
             "the old cookie is removed"
         );
+    }
+
+    #[test]
+    fn review_jobs_wake_the_pc() {
+        let s = register_script(Path::new(r"C:\x\strategy-desk.exe"), &runs(), false);
+        let settings: Vec<&str> = s
+            .lines()
+            .filter(|l| l.contains("New-ScheduledTaskSettingsSet"))
+            .collect();
+        assert_eq!(settings.len(), 1, "{s}");
+        assert!(settings[0].starts_with("$s = ") && settings[0].contains("-WakeToRun"));
+        let review_jobs = s.lines().filter(|l| l.contains("-Settings $s ")).count();
+        assert_eq!(review_jobs, runs().len());
     }
 
     #[test]
