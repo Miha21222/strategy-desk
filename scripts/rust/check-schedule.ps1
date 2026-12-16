@@ -53,7 +53,7 @@ Say "  (рабочая папка скилла обновляется до ве�
 Head "2. Задачи Планировщика Windows"
 $tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'Strategy Desk *' -or $_.TaskName -like 'Trading *' -or $_.TaskName -like 'DTP*' })
 if ($tasks.Count -eq 0) { Problem "задач «Strategy Desk …» нет: расписание не зарегистрировано (Настройки, блок «Расписание»)" }
-$want = @('Strategy Desk EU 0930', 'Strategy Desk US 1500', 'Strategy Desk US 1600', 'Strategy Desk Review 2000')
+$want = @('Strategy Desk EU 0900', 'Strategy Desk US 1440', 'Strategy Desk US 1540', 'Strategy Desk Review 2000')
 foreach ($w in $want) { if (-not ($tasks | Where-Object TaskName -eq $w)) { Problem "нет задачи «$w»" } }
 foreach ($t in ($tasks | Sort-Object TaskName)) {
     $i = $t | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
@@ -113,7 +113,7 @@ if (Test-Path $logs) {
     foreach ($f in ($runLogs | Sort-Object Name)) {
         $lines = @(Get-Content $f.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)
         # One file collects every start of the day: a start that had nothing to do is normal next to one that worked
-        # (US has two triggers, 15:00 and 16:00; a second plan run gives way to the first). It is a problem only
+        # (US has two triggers, 14:40 and 15:40; a second plan run gives way to the first). It is a problem only
         # when no start of the day reached "exit code: 0".
         $done = @($lines | Where-Object { $_ -match 'exit code:?\s*0\b' }).Count
         $bad = @($lines | Where-Object { $_ -match 'exit code' -and $_ -notmatch 'exit code:?\s*0\b' })

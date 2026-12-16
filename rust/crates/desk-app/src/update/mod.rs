@@ -6,7 +6,7 @@
 //!   the download and the install are each a press;
 //! * never install over a chat turn, a task or a scheduled review: the
 //!   installer replaces `strategy-desk.exe`, which the Task Scheduler's
-//!   `strategy-desk run` is executing at 09:30 / 16:00 / 20:00;
+//!   `strategy-desk run` is executing at 09:00 / 15:40 / 20:00;
 //! * the installer is verified against the release's `.sha256` before it may
 //!   be started; the file under its real name is always a verified one.
 //!

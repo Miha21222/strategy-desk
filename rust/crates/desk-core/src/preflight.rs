@@ -1906,7 +1906,7 @@ mod tests {
         );
         assert_eq!(
             c.vars["found"],
-            "Strategy Desk EU 0930, Strategy Desk US 1500"
+            "Strategy Desk EU 0900, Strategy Desk US 1440"
         );
         let none = scheduler_check(
             &s,
@@ -1989,7 +1989,7 @@ mod tests {
         let c = scheduler_check(&s, &moved, &v, n);
         assert_eq!(
             (c.detail_key.as_str(), c.vars["list"].as_str()),
-            ("preflight.scheduler.stale", "Strategy Desk US 1500")
+            ("preflight.scheduler.stale", "Strategy Desk US 1440")
         );
         assert_eq!(c.fix, Some(Fix::Task(TaskId::SchedulerRegister)));
         // The old app's three jobs alone are a working schedule (they run the vault's script).

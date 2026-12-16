@@ -4,12 +4,13 @@
 //! TZ item 21 changes one thing on purpose: the window clocks are no longer
 //! the fixed `WINDOW_TIMES` table. They come from the exchanges' own zones —
 //! Xetra opens 09:00 Europe/Berlin, the NYSE 09:30 America/New_York — turned
-//! into Kyiv wall time for the day in question. Each window starts 30 minutes
-//! before its open and is "due" until 2 hours after it, which reproduces the
-//! old table (09:30 / 10:00 / 12:00 and 16:00 / 16:30 / 18:30) on ordinary
-//! days. In the weeks when the US and the EU change clocks on different
-//! dates (March and late October), New York is one hour closer and the US
-//! window moves to 15:00 / 15:30 / 17:30 by itself. The review stays at
+//! into Kyiv wall time for the day in question. The Europe review runs 60
+//! minutes before its open and the US review 50 minutes before (owner,
+//! 16.12.2026; both ran 30 minutes before until 0.5.5), and a window is "due"
+//! until 2 hours after the open: 09:00 / 10:00 / 12:00 and 15:40 / 16:30 /
+//! 18:30 on ordinary days. In the weeks when the US and the EU change clocks
+//! on different dates (March and late October), New York is one hour closer
+//! and the US window moves to 14:40 / 15:30 / 17:30 by itself. The review stays at
 //! 20:00–21:30 Kyiv: it follows the owner's evening, not an exchange.
 //!
 //! Time is always an argument; nothing here reads the clock.
@@ -75,10 +76,17 @@ pub struct WindowTimes {
     pub until: NaiveTime,
 }
 
+/// The review runs before the plan's technique step (owner, 16.12.2026): the
+/// Europe review an hour before the Xetra open (09:00 Kyiv), the US review 50
+/// minutes before the cash open (15:40 Kyiv: ten minutes after the 15:30 US data).
+const EU_LEAD_MIN: i64 = 60;
+const US_LEAD_MIN: i64 = 50;
+
 impl WindowTimes {
-    fn from_open(open: NaiveTime) -> Self {
+    /// `lead` = how many minutes before the cash open the review runs.
+    fn from_open(open: NaiveTime, lead: i64) -> Self {
         WindowTimes {
-            at: open - chrono::Duration::minutes(30),
+            at: open - chrono::Duration::minutes(lead),
             open: Some(open),
             until: open + chrono::Duration::hours(2),
         }
@@ -101,8 +109,8 @@ fn in_kyiv(tz: Tz, date: NaiveDate, h: u32, m: u32) -> Option<NaiveTime> {
 /// The old fixed table (`WINDOW_TIMES` of macro.ts): what ordinary days give.
 pub fn standard_times(id: WindowId) -> WindowTimes {
     match id {
-        WindowId::Eu => WindowTimes::from_open(hm(10, 0)),
-        WindowId::Us => WindowTimes::from_open(hm(16, 30)),
+        WindowId::Eu => WindowTimes::from_open(hm(10, 0), EU_LEAD_MIN),
+        WindowId::Us => WindowTimes::from_open(hm(16, 30), US_LEAD_MIN),
         WindowId::Review => WindowTimes {
             at: hm(20, 0),
             open: None,
@@ -118,7 +126,12 @@ pub fn window_times(id: WindowId, date: NaiveDate) -> WindowTimes {
         WindowId::Us => in_kyiv(NEW_YORK, date, 9, 30),
         WindowId::Review => return standard_times(WindowId::Review),
     };
-    open.map_or_else(|| standard_times(id), WindowTimes::from_open)
+    let lead = if id == WindowId::Us {
+        US_LEAD_MIN
+    } else {
+        EU_LEAD_MIN
+    };
+    open.map_or_else(|| standard_times(id), |o| WindowTimes::from_open(o, lead))
 }
 
 /// `kyivNow`: Kyiv wall clock as a calendar day and minutes since midnight.
@@ -257,7 +270,7 @@ pub fn default_window(day: &Day, now: DateTime<Utc>) -> WindowId {
 /// («Куда пойдёт окно открытия США (16:30–18:30)?»): from the cash open to
 /// the end of the window, Kyiv time, for `date` (TZ item 21, so 15:30–17:30
 /// in the weeks the clocks disagree). The evening review has no open; its
-/// range is 20:00–21:30. The tile's «в 16:00» is [`window_times`]`.at`.
+/// range is 20:00–21:30. The tile's «в 15:40» is [`window_times`]`.at`.
 pub fn window_label_times(id: WindowId, date: NaiveDate) -> (NaiveTime, NaiveTime) {
     let w = window_times(id, date);
     (w.open.unwrap_or(w.at), w.until)
@@ -407,11 +420,11 @@ mod tests {
     fn says_when_a_window_is_due_waiting_or_missed() {
         let day = d("2026-10-12");
         assert_eq!(
-            window_state_at(WindowId::Eu, None, day, at("2026-10-12", "09:00")),
+            window_state_at(WindowId::Eu, None, day, at("2026-10-12", "08:54")),
             WindowState::Waiting
         );
         assert_eq!(
-            window_state_at(WindowId::Eu, None, day, at("2026-10-12", "09:31")),
+            window_state_at(WindowId::Eu, None, day, at("2026-10-12", "09:01")),
             WindowState::Due
         );
         assert_eq!(
@@ -507,7 +520,7 @@ mod tests {
     // ---- TZ item 21: the clocks follow the exchanges
 
     #[test]
-    fn ordinary_days_give_the_old_table() {
+    fn ordinary_days_give_the_standard_table() {
         for date in ["2026-01-15", "2026-07-01", "2026-10-12", "2026-11-25"] {
             for id in WindowId::ALL {
                 assert_eq!(
@@ -517,12 +530,13 @@ mod tests {
                 );
             }
         }
-        assert_eq!(standard_times(WindowId::Eu).at, t("09:30"));
+        assert_eq!(standard_times(WindowId::Eu).at, t("09:00"));
+        assert_eq!(standard_times(WindowId::Us).at, t("15:40"));
         assert_eq!(standard_times(WindowId::Us).until, t("18:30"));
     }
 
     #[test]
-    fn the_us_window_moves_to_15_00_while_the_clocks_disagree() {
+    fn the_us_window_moves_an_hour_earlier_while_the_clocks_disagree() {
         // 2026: US summer time from Sun 8 March, EU from Sun 29 March;
         // EU winter time from Sun 25 October, US from Sun 1 November.
         for date in [
@@ -535,7 +549,7 @@ mod tests {
             let w = window_times(WindowId::Us, d(date));
             assert_eq!(
                 (w.at, w.open, w.until),
-                (t("15:00"), Some(t("15:30")), t("17:30")),
+                (t("14:40"), Some(t("15:30")), t("17:30")),
                 "{date}"
             );
             // Europe does not move: Kyiv and Berlin change together.
@@ -553,20 +567,20 @@ mod tests {
             );
         }
         // 2027 has the same gaps on its own dates.
-        assert_eq!(window_times(WindowId::Us, d("2027-03-15")).at, t("15:00"));
-        assert_eq!(window_times(WindowId::Us, d("2027-04-01")).at, t("16:00"));
+        assert_eq!(window_times(WindowId::Us, d("2027-03-15")).at, t("14:40"));
+        assert_eq!(window_times(WindowId::Us, d("2027-04-01")).at, t("15:40"));
     }
 
     #[test]
     fn window_state_uses_the_shifted_clock() {
         let day = empty("2026-03-09");
-        // Kyiv is UTC+2 on 9 March: 12:55 UTC = 14:55 Kyiv = 5 minutes before 15:00.
+        // Kyiv is UTC+2 on 9 March: 12:35 UTC = 14:35 Kyiv = 5 minutes before 14:40.
         assert_eq!(
-            window_state(WindowId::Us, utc("2026-03-09T12:54:00Z"), &day),
+            window_state(WindowId::Us, utc("2026-03-09T12:34:00Z"), &day),
             WindowState::Waiting
         );
         assert_eq!(
-            window_state(WindowId::Us, utc("2026-03-09T12:55:00Z"), &day),
+            window_state(WindowId::Us, utc("2026-03-09T12:35:00Z"), &day),
             WindowState::Due
         );
         assert_eq!(
@@ -580,7 +594,7 @@ mod tests {
         // The same Kyiv minute on an ordinary day is still waiting.
         let plain = empty("2026-03-02");
         assert_eq!(
-            window_state(WindowId::Us, utc("2026-03-02T12:55:00Z"), &plain),
+            window_state(WindowId::Us, utc("2026-03-02T12:35:00Z"), &plain),
             WindowState::Waiting
         );
     }

@@ -7,7 +7,7 @@ contracts between crates are `docs/rust/CONTRACTS.md`; who owns which paths is `
 ## What it is
 
 Strategy Desk 0.3 is a native Windows app in Rust (egui) that draws the owner's `macro-review` cycle:
-the Europe review at 09:30, the US review at 16:00 (15:00 in the weeks the clocks shift apart), the day's
+the Europe review at 09:00, the US review at 15:40 (14:40 in the weeks the clocks shift apart), the day's
 review at 20:00 (Kyiv). The reviews themselves are written by the vault's `macro-review` skill running in
 the user's own Claude Code (`claude -p`); the desk reads the files the skill writes, shows them, and lets
 the owner answer before he sees the needle. One `strategy-desk.exe`, no WebView, no telemetry, no account
@@ -97,10 +97,10 @@ scripts/make-demo-vault.py    the synthetic demo vault (golden fixtures, benches
   `--remote-debugging-port` and never kills a running one.
 - **Headless run** (`run.rs`): `strategy-desk.exe run --window eu|us|review [--date D]` — settings, the
   sessionid from the Credential Manager, the macro env, `due_window` (the scheduler fires at every minute
-  a window may have, e.g. US 15:00 and 16:00; the wrong one exits 0 doing nothing), then `claude -p`
+  a window may have, e.g. US 14:40 and 15:40; the wrong one exits 0 doing nothing), then `claude -p`
   with the review command. One run at a time (`<data>\logs\run.lock`); exit code 0/1.
-- **Scheduler** (`scheduler.rs`): Task Scheduler jobs «Strategy Desk EU 0930», «Strategy Desk US 1500»,
-  «Strategy Desk US 1600», «Strategy Desk Review 2000» -> `strategy-desk.exe run --window …`. Register
+- **Scheduler** (`scheduler.rs`): Task Scheduler jobs «Strategy Desk EU 0900», «Strategy Desk US 1440»,
+  «Strategy Desk US 1540», «Strategy Desk Review 2000» -> `strategy-desk.exe run --window …`. Register
   first removes the Electron desk's «Trading Macro EU/US» and «Trading Review» and any stale «Strategy
   Desk *», and clears `TV_SESSIONID` from the user's environment (the old app kept the cookie there).
   Nothing is written into HKCU any more.

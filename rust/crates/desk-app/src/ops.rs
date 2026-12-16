@@ -506,17 +506,17 @@ mod tests {
     #[test]
     fn the_lights_refresh_five_minutes_before_a_window() {
         let s = Settings::default();
-        // 27.11, 09:00 Kyiv (UTC+2) → 09:25 Kyiv.
-        let now = Utc.with_ymd_and_hms(2026, 11, 27, 7, 0, 0).unwrap();
+        // 27.11, 08:30 Kyiv (UTC+2) → 08:55 Kyiv.
+        let now = Utc.with_ymd_and_hms(2026, 11, 27, 6, 30, 0).unwrap();
         assert_eq!(
             next_prewindow(now, &s),
-            Some(Utc.with_ymd_and_hms(2026, 11, 27, 7, 25, 0).unwrap())
+            Some(Utc.with_ymd_and_hms(2026, 11, 27, 6, 55, 0).unwrap())
         );
-        // Friday after 20:00: Monday's 09:25.
+        // Friday after 20:00: Monday's 08:55.
         let late = Utc.with_ymd_and_hms(2026, 11, 27, 19, 0, 0).unwrap();
         assert_eq!(
             next_prewindow(late, &s),
-            Some(Utc.with_ymd_and_hms(2026, 11, 30, 7, 25, 0).unwrap())
+            Some(Utc.with_ymd_and_hms(2026, 11, 30, 6, 55, 0).unwrap())
         );
     }
 }

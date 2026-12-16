@@ -14,7 +14,7 @@
 | `normalize` | `normalize*` | `fn normalize_<kind>(serde_json::Value) -> <Type>` — та же терпимость к старым версиям и пустым полям, что в TS |
 | `day` | `loadDay()` из `src/main/macro-state.ts` (чистая часть) | `DayInput` (имя файла → байты) → `Day` (то, что отдаёт `loadDay`). `Day` сериализуется в тот же JSON, что `scripts/preview/dump.ts` — это и есть golden-тест |
 | `zones`, `gauge` | зоны ±15/±40 %, геометрия спидометра | чистые функции от `ScaleConfig` |
-| `windows` | состояния окон 09:30/16:00/20:00, ТЗ №21 | `fn window_state(region, now: DateTime<Utc>, day: &Day) -> WindowState`; часы окон из `chrono-tz` (Europe/Berlin, America/New_York) |
+| `windows` | состояния окон 09:00/15:40/20:00, ТЗ №21 | `fn window_state(region, now: DateTime<Utc>, day: &Day) -> WindowState`; часы окон из `chrono-tz` (Europe/Berlin, America/New_York) |
 | `stats` | CSV-статистика | `fn factor_stats(csv: &str) -> FactorStats` |
 | `names` | построение имён файлов | `fn state_file(kind, date: NaiveDate, region) -> String` — только из проверенной даты |
 
@@ -108,7 +108,7 @@ pub enum DriverEvent {
 
 - Проверка года 1000–9999 для имён файлов владельца переезжает в `desk_core::names`; в desk-app второй копии нет.
 - Метки полосы дней (`DayMark`) пока строит desk-app из `MacroIndex`.
-- Точный отрезок окна США в недели рассинхрона часов: 15:00 / 15:30 / 17:30 по Киеву (как в golden `windows.json`, ответ `tz`).
+- Точный отрезок окна США в недели рассинхрона часов: 14:40 / 15:30 / 17:30 по Киеву (как в golden `windows.json`, ответ `tz`).
 
 ### Решения владельца (30.11, 0.4.0)
 

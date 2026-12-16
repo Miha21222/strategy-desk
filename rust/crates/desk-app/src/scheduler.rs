@@ -1,6 +1,6 @@
 //! The Task Scheduler jobs (TZ item 18): `strategy-desk.exe run --window
 //! <eu|us|review>` on weekdays, one job per window and minute — every minute
-//! `planned_runs` can give over a year (09:30, 15:00, 16:00, 20:00 today:
+//! `planned_runs` can give over a year (09:00, 14:40, 15:40, 20:00 today:
 //! the US window moves an hour earlier in the weeks Europe and America change
 //! clocks on different days). The run decides with `due_window` whether the
 //! minute is its own.
@@ -242,10 +242,10 @@ mod tests {
             .lines()
             .filter(|l| l.starts_with("Register-ScheduledTask"))
             .collect();
-        assert_eq!(jobs.len(), 4, "09:30, 15:00, 16:00, 20:00: {s}");
+        assert_eq!(jobs.len(), 4, "09:00, 14:40, 15:40, 20:00: {s}");
         assert!(
-            s.contains("-TaskName 'Strategy Desk US 1500'")
-                && s.contains("-TaskName 'Strategy Desk US 1600'"),
+            s.contains("-TaskName 'Strategy Desk US 1440'")
+                && s.contains("-TaskName 'Strategy Desk US 1540'"),
             "{s}"
         );
         assert!(
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn plan_jobs_wake_the_pc() {
         let s = register_script(Path::new(r"C:\x\strategy-desk.exe"), &runs(), true);
-        for n in ["0830", "0940", "1530", "1610", "2030"] {
+        for n in ["0930", "0940", "1600", "1610", "2010"] {
             assert!(
                 s.contains(&format!("-TaskName 'Strategy Desk Plan {n}'")),
                 "{n}: {s}"
@@ -325,7 +325,7 @@ mod tests {
         );
         assert!(q.trim_end().ends_with("exit 0"));
         assert!(u.contains("$ProgressPreference = 'SilentlyContinue'"));
-        let jobs = parse_query("Strategy Desk EU 0930|Ready|C:\\x\\strategy-desk.exe run --window eu\r\nOther|Ready|x\nTrading Review|Disabled|powershell -File macro_review.ps1\n\n");
+        let jobs = parse_query("Strategy Desk EU 0900|Ready|C:\\x\\strategy-desk.exe run --window eu\r\nOther|Ready|x\nTrading Review|Disabled|powershell -File macro_review.ps1\n\n");
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].state, "Ready");
         assert!(!jobs[0].is_old());

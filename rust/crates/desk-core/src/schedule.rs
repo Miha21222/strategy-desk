@@ -2,16 +2,18 @@
 //! to register, and whether a job that just fired is the one whose window it is.
 //!
 //! The Windows Task Scheduler fires at fixed local minutes, Monday to Friday,
-//! while the US window moves between 16:00 and 15:00 Kyiv in the weeks the US
+//! while the US review moves between 15:40 and 14:40 Kyiv in the weeks the US
 //! and the EU change clocks on different dates (TZ item 21,
 //! [`crate::windows::window_times`]). [`planned_runs`] is when each window
 //! really starts on a given day; the jobs are registered on the union of
-//! those minutes over a year ([`triggers`]: EU 09:30, US 15:00 and 16:00,
+//! those minutes over a year ([`triggers`]: EU 09:00, US 14:40 and 15:40,
 //! review 20:00), and the headless `run` asks [`due_window`] whether this
 //! firing is today's real one — otherwise it exits 0 without work.
 //!
 //! The old app had three jobs at 09:30 / 16:00 / 20:00 and a fourth US one
-//! «at 15:00 on the weeks of different clock changes» in its vault script.
+//! «at 15:00 on the weeks of different clock changes» in its vault script;
+//! the desk kept those minutes until 0.5.5, when the reviews moved ahead of
+//! the plan (09:00 and 15:40).
 
 use crate::settings::Settings;
 use crate::windows::{window_times, WindowId, KYIV};
@@ -90,7 +92,7 @@ pub fn triggers(date: NaiveDate, settings: &Settings) -> Vec<PlannedRun> {
     runs
 }
 
-/// The job's name in the Task Scheduler: «Strategy Desk US 1500».
+/// The job's name in the Task Scheduler: «Strategy Desk US 1540».
 /// Task Scheduler names may not contain `:`, so the minute is spelled `HHMM`.
 pub fn task_name(run: &PlannedRun) -> String {
     let w = match run.window {
@@ -148,15 +150,18 @@ impl PlanMode {
 }
 
 /// The Task Scheduler minutes of «План дня» (Kyiv). Each region runs twice
-/// around the desk's macro review (owner, 09.12.2026): 08:30 technique, 09:30
-/// review, 09:40 finishing with BIAS and alerts; 15:30 technique (after the
-/// 15:30 US data), 16:00 review, 16:10 finishing; 20:30 reviews after the
-/// desk's 20:00 day review. The prompt picks the step from the files. The
-/// laptop's Claude task also had a 14:30 draft of the US plan; the owner
-/// dropped it on 08.12.2026 («не нужен»).
-pub const PLAN_TIMES: [(u32, u32); 5] = [(8, 30), (9, 40), (15, 30), (16, 10), (20, 30)];
+/// after the desk's macro review (owner, 16.12.2026; before that the technique
+/// ran first, at 08:30 and 15:30): 09:00 review, 09:30 technique that reads
+/// it, 09:40 finishing with BIAS and alerts; 15:40 review (after the 15:30 US
+/// data), 16:00 technique, 16:10 finishing; 20:10 the skill's reviews after
+/// the desk's 20:00 day review. The prompt picks the step from the files, and
+/// a finishing run waits for the technique run of the same region (the plan
+/// lock), so 09:40 and 16:10 are «right after the technique». The laptop's
+/// Claude task also had a 14:30 draft of the US plan; the owner dropped it on
+/// 08.12.2026 («не нужен»).
+pub const PLAN_TIMES: [(u32, u32); 5] = [(9, 30), (9, 40), (16, 0), (16, 10), (20, 10)];
 
-/// «Strategy Desk Plan 0830».
+/// «Strategy Desk Plan 0930».
 pub fn plan_task_name(h: u32, m: u32) -> String {
     format!("{TASK_PREFIX}Plan {h:02}{m:02}")
 }
@@ -244,9 +249,9 @@ mod tests {
             assert_eq!(
                 names,
                 [
-                    "Strategy Desk EU 0930",
-                    "Strategy Desk US 1500",
-                    "Strategy Desk US 1600",
+                    "Strategy Desk EU 0900",
+                    "Strategy Desk US 1440",
+                    "Strategy Desk US 1540",
                     "Strategy Desk Review 2000"
                 ],
                 "{start}"
@@ -273,8 +278,8 @@ mod tests {
                 .map(|r| r.at_local.format("%H:%M").to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(at("2026-03-06"), ["09:30", "16:00", "20:00"]);
-        assert_eq!(at("2026-03-09"), ["09:30", "15:00", "20:00"]);
+        assert_eq!(at("2026-03-06"), ["09:00", "15:40", "20:00"]);
+        assert_eq!(at("2026-03-09"), ["09:00", "14:40", "20:00"]);
         assert!(at("2026-03-28").is_empty(), "Saturday");
         let no_review = Settings {
             schedule: ScheduleSettings {
@@ -307,13 +312,13 @@ mod tests {
     }
 
     #[test]
-    fn the_us_runs_at_15_00_exactly_in_the_mismatch_weeks() {
+    fn the_us_runs_at_14_40_exactly_in_the_mismatch_weeks() {
         let s = on();
         let mut early: BTreeSet<NaiveDate> = BTreeSet::new();
         for day in days("2026-01-01", "2027-12-31").filter(|x| is_trading_day(*x)) {
             match (
-                due_window(fire(day, t("15:00")), &s),
-                due_window(fire(day, t("16:00")), &s),
+                due_window(fire(day, t("14:40")), &s),
+                due_window(fire(day, t("15:40")), &s),
             ) {
                 (Some(WindowId::Us), None) => {
                     early.insert(day);
@@ -343,7 +348,7 @@ mod tests {
         // The Mondays after Kyiv's own changes (29 March and 25 October 2026, 28 March and 31 October 2027).
         for day in ["2026-03-30", "2026-10-26", "2027-03-29", "2027-11-01"] {
             assert_eq!(
-                due_window(fire(d(day), t("09:30")), &s),
+                due_window(fire(d(day), t("09:00")), &s),
                 Some(WindowId::Eu),
                 "{day}"
             );
@@ -355,12 +360,12 @@ mod tests {
         }
         // The same Kyiv minute is a different UTC instant across the change.
         assert_eq!(
-            fire(d("2026-03-27"), t("09:30")).to_rfc3339(),
-            "2026-03-27T07:30:00+00:00"
+            fire(d("2026-03-27"), t("09:00")).to_rfc3339(),
+            "2026-03-27T07:00:00+00:00"
         );
         assert_eq!(
-            fire(d("2026-03-30"), t("09:30")).to_rfc3339(),
-            "2026-03-30T06:30:00+00:00"
+            fire(d("2026-03-30"), t("09:00")).to_rfc3339(),
+            "2026-03-30T06:00:00+00:00"
         );
     }
 
@@ -368,13 +373,13 @@ mod tests {
     fn the_tolerance_edges() {
         let s = on();
         let day = d("2026-11-27"); // a Friday, ordinary week
-        let at = |m: i64| fire(day, t("16:00")) + Duration::minutes(m);
+        let at = |m: i64| fire(day, t("15:40")) + Duration::minutes(m);
         assert_eq!(due_window(at(0), &s), Some(WindowId::Us));
         assert_eq!(due_window(at(-1), &s), None);
         assert_eq!(due_window(at(29), &s), Some(WindowId::Us));
         assert_eq!(due_window(at(30), &s), None);
-        // The 15:00 firing on an ordinary day is an hour early: no work.
-        assert_eq!(due_window(fire(day, t("15:00")), &s), None);
+        // The 14:40 firing on an ordinary day is an hour early: no work.
+        assert_eq!(due_window(fire(day, t("14:40")), &s), None);
     }
 
     #[test]
@@ -382,7 +387,7 @@ mod tests {
         let day = d("2026-11-27");
         // `enabled` is about registering the jobs, not about a job that fired.
         assert_eq!(
-            due_window(fire(day, t("09:30")), &Settings::default()),
+            due_window(fire(day, t("09:00")), &Settings::default()),
             Some(WindowId::Eu)
         );
         let no_eu = Settings {
@@ -392,26 +397,31 @@ mod tests {
             },
             ..on()
         };
-        assert_eq!(due_window(fire(day, t("09:30")), &no_eu), None);
+        assert_eq!(due_window(fire(day, t("09:00")), &no_eu), None);
         assert_eq!(
             due_window(fire(day, t("20:00")), &no_eu),
             Some(WindowId::Review)
         );
-        assert_eq!(due_window(fire(d("2026-11-28"), t("09:30")), &on()), None);
+        assert_eq!(due_window(fire(d("2026-11-28"), t("09:00")), &on()), None);
         assert_eq!(due_window(fire(d("2026-11-29"), t("20:00")), &on()), None);
     }
 
     #[test]
     fn plan_mode_by_the_clock() {
         let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
-        assert_eq!(plan_mode(t(8, 30)), Some(PlanMode::Eu));
+        assert_eq!(plan_mode(t(9, 30)), Some(PlanMode::Eu));
         assert_eq!(plan_mode(t(11, 59)), Some(PlanMode::Eu));
         assert_eq!(plan_mode(t(12, 0)), None);
         assert_eq!(plan_mode(t(14, 30)), Some(PlanMode::Us));
-        assert_eq!(plan_mode(t(15, 30)), Some(PlanMode::Us));
+        assert_eq!(plan_mode(t(16, 0)), Some(PlanMode::Us));
+        assert_eq!(plan_mode(t(16, 10)), Some(PlanMode::Us));
         assert_eq!(plan_mode(t(16, 30)), None);
-        assert_eq!(plan_mode(t(20, 30)), Some(PlanMode::Review));
-        assert_eq!(plan_task_name(8, 30), "Strategy Desk Plan 0830");
+        assert_eq!(plan_mode(t(20, 10)), Some(PlanMode::Review));
+        assert_eq!(plan_task_name(9, 30), "Strategy Desk Plan 0930");
+        // Every registered minute has a mode: a run that fires does work.
+        for (h, m) in PLAN_TIMES {
+            assert!(plan_mode(t(h, m)).is_some(), "{h}:{m}");
+        }
         assert_eq!(PlanMode::parse("us"), Some(PlanMode::Us));
     }
 }
