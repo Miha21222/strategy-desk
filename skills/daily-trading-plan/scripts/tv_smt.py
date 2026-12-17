@@ -13,7 +13,7 @@ Levels (same definition for both instruments, from the chart's own bars):
   PDH / PDL            previous trading day high / low, swept by today
   PWH / PWL            previous week high / low, swept by the current week
   D-2 H / D-2 L        high / low of the day before yesterday, swept by yesterday (the D1 PO3 comparison)
-  Europe (FDAX, FESX): PRE H / PRE L   today before XETRA open (9:00 Berlin), swept by the session
+  Europe (FDAX, FESX): PRE H / PRE L   ETH from the previous session close to the XETRA open (9:00 Berlin), swept by the session
   US (ES, NQ):         ASIA H / ASIA L (18:00-03:00 New York), LONDON H / LONDON L (03:00-09:30),
                        ETH H / ETH L (whole overnight), each swept by what trades after it
 Trading day: Europe = calendar day in Berlin; US = starts 18:00 New York of the previous calendar day.
@@ -130,7 +130,10 @@ def compute_levels(symbol, bars, now_ts, tf):
             add("LONDON H", london, True, rth_on); add("LONDON L", london, False, rth_on)
             add("ETH H", asia + london, True, rth_on); add("ETH L", asia + london, False, rth_on)
         else:
-            pre = [r for r in today if mins(r) < g["open"]]
+            # ETH before the session: from the close of the previous session to today's open, as the indicator draws it
+            # (17.12.2026: the evening after the XETRA close made PRE L 24799, the calendar day alone gave 25016)
+            eve = [r for r in days[done[-1]] if mins(r) >= g["close"]] if done else []
+            pre = eve + [r for r in today if mins(r) < g["open"]]
             ses = [r for r in today if mins(r) >= g["open"]]
             add("PRE H", pre, True, ses); add("PRE L", pre, False, ses)
 

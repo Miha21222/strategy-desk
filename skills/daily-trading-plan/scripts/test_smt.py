@@ -52,6 +52,13 @@ bars, now = europe(96, 90); bars = bars[:-1]
 now = int(datetime.datetime(2026, 11, 18, 8, 30, tzinfo=ZoneInfo(B)).timestamp())
 p = m.compute_levels("EUREX:FDAX1!", bars, now, 1800)
 assert lv(p, "PRE H")["checked"] is False and lv(p, "PDH")["swept"] is False
+
+# PRE H / PRE L take the evening after the previous XETRA close too (the indicator's ETH), not only today's morning
+bars, now = europe(96, 90)
+bars.insert(-2, bar(B, 2026, 11, 17, 20, 0, 82, 62, c=75))               # Tue evening, after the close
+e = m.compute_levels("EUREX:FDAX1!", sorted(bars), now, 1800)
+assert (lv(e, "PRE H")["price"], lv(e, "PRE L")["price"]) == (82, 62), (lv(e, "PRE H"), lv(e, "PRE L"))
+assert lv(e, "PRE H")["swept"] is True and lv(e, "PRE L")["swept"] is False
 assert next(r for r in m.compare(p, p)["rows"] if r["level"] == "PRE H")["verdict"].startswith("ещё не проверялся")
 
 # ---------- US (ES / NQ): trading day starts 18:00 New York of the previous calendar day ----------
