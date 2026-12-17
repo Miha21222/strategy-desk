@@ -8,7 +8,8 @@ usage (tradingview-mcp venv python, -B; the chart of the instrument must be on M
 since 17.12.2026, or on H1 for a plan of the old kind):
   tv_frame.py plan  --sym X --spec spec.json --points points.json [--past N] [--future N] [--font 10] --out frame.json
         -> rewrites the explanation text inside spec.json (the longest text shape): wrapped lines, font size, anchor in
-           the top left corner under the chart title; computes barSpacing, rightOffset and the price range; saves frame.json.
+           the top left corner under the chart title; puts every POI-N label next to point N of the path; computes barSpacing, rightOffset and the
+           price range (with a free band at the bottom for the note of the IB indicator); saves frame.json.
            Run it BEFORE tv_draw.py create spec.json.
   tv_frame.py apply --sym X frame.json
         -> sets barSpacing, rightOffset and the price range on the chart (run it after all drawings, right before the shot).
@@ -27,6 +28,8 @@ TABLE_W = 215          # css px: the ADR table of the session indicator in the t
 TITLE_H = 26           # css px: the chart title row in the top left corner
 CHAR_W = 0.57          # average glyph width of the bold text font, in font sizes (measured 23.11.2026: about 0.545)
 LINE_H = 1.15          # line height, in font sizes (measured 23.11.2026: about 1.0-1.1)
+NOTE_H = 40            # css px: off M5 the IB checklist indicator leaves a one-line note at the bottom of the pane
+LABEL_GAP = 6          # css px between a point of the path and its POI label
 
 
 def wrap_text(text, chars):
@@ -37,8 +40,9 @@ def wrap_text(text, chars):
     return out
 
 
-def layout(pane_w, pane_h, bars, plan_prices, zone_prices, n_lines, font, future, title_h=TITLE_H):
-    """barSpacing and the price range that leave a free band of n_lines above the candles.
+def layout(pane_w, pane_h, bars, plan_prices, zone_prices, n_lines, font, future, title_h=TITLE_H, note_h=NOTE_H):
+    """barSpacing and the price range that leave a free band of n_lines above the candles and a band of note_h px
+    under them (the note of the IB checklist indicator must not cover the lowest levels: laptop, 17.12.2026).
     bars = [[time, high, low], ...] of the frame; returns dict(bs, ro, lo, hi, anchor_price, band_px)."""
     band_px = math.ceil(title_h + n_lines * font * LINE_H + 12)
     prices = [b[1] for b in bars] + [b[2] for b in bars] + list(plan_prices) + list(zone_prices)
@@ -46,12 +50,38 @@ def layout(pane_w, pane_h, bars, plan_prices, zone_prices, n_lines, font, future
     pad = (top - lo) * 0.06
     lo -= pad; top += pad
     f = min(0.6, band_px / pane_h)                       # share of the pane height taken by the text band
-    hi = (top - f * lo) / (1 - f)
+    g = note_h / pane_h                                  # share of the pane height kept free at the bottom
+    full = (top - lo) / (1 - f - g)
+    hi, lo = top + f * full, lo - g * full
     return {"bs": pane_w / (len(bars) + future), "ro": future, "lo": lo, "hi": hi,
             "anchor_price": hi - (hi - lo) * (title_h / pane_h), "band_px": band_px, "band_share": round(f, 3)}
 
 
 FRAME = {"15": (72, 40, 96), "60": (46, 16, 40)}     # chart resolution -> past bars, future bars, cap of future
+
+
+def place_labels(labels, points, bar_s, pane_h, lo, hi):
+    """Put every POI label next to its own point of the path (laptop, 17.12.2026: on M15 the agent left labels 4-5 hours
+    to the left of their points). labels = text shapes "POI-N (...)"; points = the path, points[0] is the start, so
+    POI-N belongs to points[N]. The label starts one bar to the right of the point: above the point when the point is
+    a local high of the path, below it otherwise. Returns how many labels were moved."""
+    import re
+    per_px = (hi - lo) / pane_h
+    moved = 0
+    for x in labels:
+        m = re.match(r"\s*POI-(\d+)", x.get("text") or "")
+        n = int(m.group(1)) if m else 0
+        if not 0 < n < len(points):
+            continue
+        p = points[n]
+        prev = points[n - 1]["price"]
+        nxt = points[n + 1]["price"] if n + 1 < len(points) else None
+        high = p["price"] > prev if nxt is None else (p["price"] >= prev and p["price"] >= nxt)
+        fs = (x.get("overrides") or {}).get("fontsize", 14)
+        price = p["price"] + (LABEL_GAP + fs * LINE_H) * per_px if high else p["price"] - LABEL_GAP * per_px
+        x["points"] = [{"time": int(p["time"]) + bar_s, "price": round(price, 2)}]
+        moved += 1
+    return moved
 
 
 def fit_future(pane_w, n_bars, last_t, labels, future, cap=40, bar_s=3600):
@@ -109,11 +139,15 @@ def main():
         chars = int((g["w"] - TABLE_W) / (font * CHAR_W))
         lines = wrap_text(" ".join(ln.strip() if ln.startswith("   ") else "\n" + ln for ln in txt["text"].split("\n")).strip("\n").replace(" \n", "\n"), chars)
         zone = [p["price"] for x in spec if x is not txt and x.get("shape") != "fib_retracement" for p in x["points"]]
-        labels = [(x["points"][0]["time"], x.get("text") or "", (x.get("overrides") or {}).get("fontsize", 14)) for x in texts if x is not txt]
+        poi = [x for x in texts if x is not txt]
+        for x in poi:                                        # the time first: the room on the right depends on it
+            place_labels([x], points, bar_s, g["h"], 0.0, 0.0)
+        labels = [(x["points"][0]["time"], x.get("text") or "", (x.get("overrides") or {}).get("fontsize", 14)) for x in poi]
         labels += [(p["time"], "", 0) for p in points]         # the last point of the path must be inside the frame
         future = fit_future(g["w"], len(g["bars"]), g["bars"][-1][0], labels, future, cap, bar_s)
         title_h = max(TITLE_H, g.get("legend", 0) + 6)      # the legend may be expanded: title + one row per indicator
         fr = layout(g["w"], g["h"], g["bars"], [p["price"] for p in points], zone, len(lines), font, future, title_h)
+        fr["labels_placed"] = place_labels(poi, points, bar_s, g["h"], fr["lo"], fr["hi"])
         txt["text"] = "\n".join(lines)
         txt["overrides"] = dict(txt.get("overrides") or {}, fontsize=font, wordWrap=False)
         txt["points"] = [{"time": g["bars"][0][0], "price": round(fr["anchor_price"], 2)}]
