@@ -50,4 +50,21 @@ assert lab[1]["points"] == [{"time": 18900, "price": round(120 + (LABEL_GAP + 14
 assert lab[0]["points"] == [{"time": 27900, "price": 90 - LABEL_GAP * 0.5}]                              # a low: below
 assert lab[2]["points"][0]["time"] == 36900 and lab[2]["points"][0]["price"] > 110                          # the last point, up
 assert lab[3]["points"] == [{"time": 5, "price": 5}]
+
+# 17.12.2026: the label keeps off the border of its own zone, the path and other labels
+pts = [{"time": 0, "price": 100}, {"time": 9000, "price": 90}, {"time": 18000, "price": 120}]
+zone = [{"shape": "rectangle", "text": "M15 FVG+", "points": [{"time": 0, "price": 90}, {"time": 900, "price": 86}]}]
+lab = [{"shape": "text", "text": "POI-1 (M15 FVG+)", "points": [{"time": 0, "price": 0}], "overrides": {"fontsize": 14}},
+       {"shape": "text", "text": "POI-2 (TARGET)", "points": [{"time": 0, "price": 0}], "overrides": {"fontsize": 14}}]
+frm = {"bs": 12.0, "t0": 0, "pane_w": 600.0, "top_px": 100}
+assert place_labels(lab, pts, 900, 800, 0.0, 400.0, frm, zone) == 2
+from tv_frame import label_obstacles, _hits
+xo = lambda t: t / 900 * 12.0; yo = lambda pr: (400.0 - pr) / 0.5
+obs = label_obstacles(zone, pts, xo, yo, 600.0)
+for l in lab:
+    x0, y0 = xo(l["points"][0]["time"]), yo(l["points"][0]["price"])
+    box = (x0, y0, x0 + len(l["text"]) * 14 * CHAR_W, y0 + 14 * LINE_H)
+    assert _hits(box, obs) == 0, (l["text"], box)
+    assert 0 <= box[0] and box[2] <= 600 and box[1] >= 100
+assert abs(yo(lab[0]["points"][0]["price"]) - yo(90)) < 80                 # still next to its point
 print("all frame checks passed")

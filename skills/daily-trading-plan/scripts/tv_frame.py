@@ -60,14 +60,64 @@ def layout(pane_w, pane_h, bars, plan_prices, zone_prices, n_lines, font, future
 FRAME = {"15": (72, 40, 96), "60": (46, 16, 40)}     # chart resolution -> past bars, future bars, cap of future
 
 
-def place_labels(labels, points, bar_s, pane_h, lo, hi):
+def _hits(box, obstacles):
+    """Cost of a label box (x0, y0, x1, y1 in pane px) against the obstacles: ("h", y, x_from, x_to, w) a horizontal
+    line, ("s", xa, ya, xb, yb, w) a segment, ("b", x0, y0, x1, y1, w) a box."""
+    x0, y0, x1, y1 = box
+    cost = 0.0
+    for o in obstacles:
+        if o[0] == "h":
+            if y0 - 2 <= o[1] <= y1 + 2 and o[2] < x1 and o[3] > x0:
+                cost += o[4]
+        elif o[0] == "s":
+            _, xa, ya, xb, yb, w = o
+            n = max(2, int(max(abs(xb - xa), abs(yb - ya)) / 4))
+            if any(x0 <= xa + (xb - xa) * i / n <= x1 and y0 <= ya + (yb - ya) * i / n <= y1 for i in range(n + 1)):
+                cost += w
+        elif o[1] < x1 and o[3] > x0 and o[2] < y1 and o[4] > y0:
+            cost += o[5]
+    return cost
+
+
+def label_obstacles(spec, points, x_of, y_of, pane_w):
+    """What a POI label must not lie on: the path, the borders and the caption of every zone, level rays."""
+    obs = []
+    for a, b in zip(points, points[1:]):
+        obs.append(("s", x_of(a["time"]), y_of(a["price"]), x_of(b["time"]), y_of(b["price"]), 3.0))
+    for x in spec:
+        pts = x.get("points") or []
+        if x.get("shape") == "rectangle" and len(pts) == 2:
+            xa = x_of(min(p["time"] for p in pts))
+            ya, yb = sorted(y_of(p["price"]) for p in pts)
+            obs.append(("h", ya, xa, pane_w, 3.0)); obs.append(("h", yb, xa, pane_w, 3.0))
+            mid = (ya + yb) / 2
+            obs.append(("h", mid, xa, pane_w, 1.0))                       # the dashed middle of the zone
+            t = x.get("text") or ""
+            if t:                                                         # the caption sits at the right end of the zone
+                w = len(t) * 12 * CHAR_W + 8
+                obs.append(("b", pane_w - w, ya - 16, pane_w, yb + 16, 3.0))
+        elif x.get("shape") in ("horizontal_ray", "horizontal_line") and pts:
+            obs.append(("h", y_of(pts[0]["price"]), x_of(pts[0]["time"]) if x.get("shape") == "horizontal_ray" else 0, pane_w, 3.0))
+    return obs
+
+
+def place_labels(labels, points, bar_s, pane_h, lo, hi, frame=None, spec=None):
     """Put every POI label next to its own point of the path (laptop, 17.12.2026: on M15 the agent left labels 4-5 hours
     to the left of their points). labels = text shapes "POI-N (...)"; points = the path, points[0] is the start, so
     POI-N belongs to points[N]. The label starts one bar to the right of the point: above the point when the point is
-    a local high of the path, below it otherwise. Returns how many labels were moved."""
+    a local high of the path, below it otherwise. Returns how many labels were moved.
+    With frame = dict(bs, t0, pane_w) and the spec, that place is only the first choice: the label is tried at several
+    places around its point and takes the one that lies on nothing - the path, a zone border or caption, a level ray,
+    another label (laptop, 17.12.2026: the point sits on the border of its zone, so the fixed place put the text on the
+    line, and the agent may not move the label)."""
     import re
     per_px = (hi - lo) / pane_h
     moved = 0
+    obs = None
+    if frame and hi > lo:
+        x_of = lambda t: (t - frame["t0"]) / bar_s * frame["bs"]
+        y_of = lambda pr: (hi - pr) / per_px
+        obs = label_obstacles(spec or [], points, x_of, y_of, frame["pane_w"])
     for x in labels:
         m = re.match(r"\s*POI-(\d+)", x.get("text") or "")
         n = int(m.group(1)) if m else 0
@@ -79,7 +129,28 @@ def place_labels(labels, points, bar_s, pane_h, lo, hi):
         high = p["price"] > prev if nxt is None else (p["price"] >= prev and p["price"] >= nxt)
         fs = (x.get("overrides") or {}).get("fontsize", 14)
         price = p["price"] + (LABEL_GAP + fs * LINE_H) * per_px if high else p["price"] - LABEL_GAP * per_px
-        x["points"] = [{"time": int(p["time"]) + bar_s, "price": round(price, 2)}]
+        t = int(p["time"]) + bar_s
+        if obs is not None:
+            text = x.get("text") or ""
+            w, h = len(text) * fs * CHAR_W, fs * LINE_H
+            wb = math.ceil(w / frame["bs"]) + 1                           # label width in bars
+            px, py = x_of(p["time"]), y_of(p["price"])
+            best = None
+            ups = [-(LABEL_GAP + h) - k * (h + LABEL_GAP) for k in range(3)]      # top edge of the box, above the point
+            downs = [LABEL_GAP + k * (h + LABEL_GAP) for k in range(3)]
+            for rank, (dbar, dy) in enumerate([(db, dy) for dys in ((ups + downs) if high else (downs + ups))
+                                               for db, dy in ((1, dys), (-wb, dys), (3, dys))]):
+                bx, by = px + dbar * frame["bs"], py + dy
+                box = (bx, by, bx + w, by + h)
+                cost = _hits(box, obs) + 0.05 * rank
+                if bx < 0 or bx + w > frame["pane_w"] or by < frame.get("top_px", 0) or by + h > pane_h:
+                    cost += 10
+                if best is None or cost < best[0]:
+                    best = (cost, dbar, by, box)
+            t = int(p["time"]) + best[1] * bar_s
+            price = hi - best[2] * per_px
+            obs.append(("b",) + best[3] + (5.0,))                         # later labels keep off this one
+        x["points"] = [{"time": t, "price": round(price, 2)}]
         moved += 1
     return moved
 
@@ -102,12 +173,17 @@ def opt(a, n, d=None):
     return a[a.index(n) + 1] if n in a else d
 
 
-BARS_JS = """(()=>{const c=%s;const A=window.TradingViewApi;const b=c.getStudyById(c.getAllStudies()[0].id)._study.series().bars();const o=[];
+BARS_JS = """(async()=>{const c=%s;const A=window.TradingViewApi;const b=c.getStudyById(c.getAllStudies()[0].id)._study.series().bars();const o=[];
   for(let i=Math.max(b.firstIndex(),b.lastIndex()-%d+1);i<=b.lastIndex();i++){const v=b.valueAt(i);if(v)o.push([v[0],v[2],v[3]])}
   let n=0;for(let i=0;i<A.chartsCount();i++)if(A.chart(i)===c)n=i;
   const cont=[...document.querySelectorAll('.chart-container')][n];const cv=cont.querySelector('canvas').getBoundingClientRect();
+  // the shot is taken with the study titles hidden (tv_tab.py shot), so the legend is measured the same way:
+  // an expanded legend made the text band start 192 px down on FESX while the picture had one title row (laptop, 17.12.2026)
+  let lp=null;try{lp=c._chartWidget.model().model().properties().childs().paneProperties.childs().legendProperties.childs().showStudyTitles;
+    if(lp.value()){lp.setValue(false);await new Promise(r=>setTimeout(r,400))}else lp=null}catch(e){lp=null}
   let lg=0;for(const e of cont.querySelectorAll('[data-name=legend-source-item],[data-name=legend-series-item],[class*=legend] [class*=item]')){
     const r=e.getBoundingClientRect();if(r.height>0&&(e.innerText||'').trim()&&r.top<cv.top+cv.height/2)lg=Math.max(lg,r.bottom-cv.top)}
+  if(lp)try{lp.setValue(true)}catch(e){}
   return JSON.stringify({bars:o,w:cv.width,h:cv.height,res:c.resolution(),sym:c.symbol(),legend:Math.round(lg)})})()"""
 APPLY_JS = """(new Promise(async res=>{const c=%s;const ts=c.getTimeScale();const ps=c.getPanes()[0].getMainSourcePriceScale();
   for(let k=0;k<2;k++){ts.setBarSpacing(%f);ts.setRightOffset(%f);ps.setAutoScale(false);ps.setVisiblePriceRange({from:%f,to:%f});await new Promise(r=>setTimeout(r,900))}
@@ -130,7 +206,7 @@ def main():
                 raise SystemExit(f"the chart is on {res}; switch it to M15 first: tv_tab.py tf {sym} 15")
             past, future, cap = FRAME[res]
             past, future = int(opt(a, "--past", past)), int(opt(a, "--future", future))
-            g = json.loads(page.eval(BARS_JS % (ch, past)))
+            g = json.loads(page.eval(BARS_JS % (ch, past), await_promise=True))
         bar_s = int(res) * 60
         texts = [x for x in spec if x.get("shape") == "text"]
         if not texts:
@@ -147,7 +223,9 @@ def main():
         future = fit_future(g["w"], len(g["bars"]), g["bars"][-1][0], labels, future, cap, bar_s)
         title_h = max(TITLE_H, g.get("legend", 0) + 6)      # the legend may be expanded: title + one row per indicator
         fr = layout(g["w"], g["h"], g["bars"], [p["price"] for p in points], zone, len(lines), font, future, title_h)
-        fr["labels_placed"] = place_labels(poi, points, bar_s, g["h"], fr["lo"], fr["hi"])
+        fr["labels_placed"] = place_labels(poi, points, bar_s, g["h"], fr["lo"], fr["hi"],
+                                           {"bs": fr["bs"], "t0": g["bars"][0][0], "pane_w": g["w"], "top_px": fr["band_px"]},
+                                           [x for x in spec if x not in texts])
         txt["text"] = "\n".join(lines)
         txt["overrides"] = dict(txt.get("overrides") or {}, fontsize=font, wordWrap=False)
         txt["points"] = [{"time": g["bars"][0][0], "price": round(fr["anchor_price"], 2)}]
