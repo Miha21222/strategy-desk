@@ -304,7 +304,7 @@ def main():
             try:
                 res_now = json.loads(page.eval("JSON.stringify({res:%s.resolution()})" % ch))["res"]
                 bar_s = int(res_now) * 60 if res_now.isdigit() else 3600
-                g = json.loads(page.eval(tv_frame.BARS_JS % (ch, past or (96 if bar_s == 900 else 48))))
+                g = json.loads(page.eval(tv_frame.BARS_JS % (ch, past or (96 if bar_s == 900 else 48)), await_promise=True))
                 bars = [b for b in g["bars"] if b[0] <= t0] if st.get("ok") else g["bars"]
                 if st.get("ok") and bars:
                     fr = replay_frame(g["w"], bars, prices, (last - t0) / 3600, bar_s=bar_s)
