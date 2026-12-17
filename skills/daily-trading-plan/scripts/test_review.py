@@ -74,4 +74,7 @@ assert m.build_fact(mid, bars_from(t0, rows))["range"]["zone"] == "запас д
 # the rewound frame: the window fits to the right of the last candle, every plan and fact price is inside
 fr = m.replay_frame(800, [[t0 - i * H, 1010, 990] for i in range(30)], [950, 1040], 7.5)
 assert fr["ro"] == 16 and abs(fr["bs"] - 800 / (30 + 18)) < 0.01 and fr["lo"] < 950 and fr["hi"] > 1040 + 0.25 * 90, fr
+# on M15 the same 7.5 hours are 30 bars, plus 12 bars for the POI labels
+fr = m.replay_frame(800, [[t0 - i * 900, 1010, 990] for i in range(96)], [950, 1040], 7.5, bar_s=900)
+assert fr["ro"] == 42 and abs(fr["bs"] - 800 / (96 + 44)) < 0.01, fr
 print("all review checks passed")

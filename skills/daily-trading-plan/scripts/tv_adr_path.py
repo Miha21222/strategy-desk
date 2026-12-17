@@ -8,7 +8,7 @@ The path geometry is NOT changed - it is only cut into pieces and each piece is 
 Line style: dotted (lineStyle 1), width 2, arrow on the last piece.
 
 usage (run with the tradingview-mcp venv python; --sym FDAX | FESX | ES | NQ is required: the scripts work only in
-the agent's own tabs and find the chart by instrument; that chart must be on H1 or lower):
+the agent's own tabs and find the chart by instrument; that chart must be on H1 or lower; the plan is drawn on M15 since 17.12.2026):
   tv_adr_path.py stats [--out stats.json]     -> ADR from the indicator table, session ranges, peak, the session of today (chart on M30)
   tv_adr_path.py plan  points.json [opts]     -> dry run: prints the coloured pieces and a per-section report
   tv_adr_path.py draw  points.json [opts]     -> same + creates the shapes, prints their ids

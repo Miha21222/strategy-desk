@@ -1,8 +1,9 @@
 //! «Траектория ОТТ»: the daily-trading-plan skill's plan of a window, one file
 //! per instrument (`state/ott_<D>_<SYM>.json`). The file is the skill's board
 //! document (§6 of the skill) plus `image_path`, the vault-relative PNG of the
-//! H1 chart with the path from POI. The desk only shows it: every word and
-//! number here was written by the skill; nothing is computed about the market.
+//! chart with the path from POI (H1, refined on M15 since skill 1.19-sd14).
+//! The desk only shows it: every word and number here was written by the
+//! skill; nothing is computed about the market.
 //!
 //! Parsing is lenient like the rest of `normalize`: an unknown field is
 //! ignored, a missing one is empty, a file that is not an object is «no plan».
@@ -149,7 +150,7 @@ pub struct OttPlan {
     pub summary: String,
     /// The text block of the chart, lines as the skill wrote them.
     pub text: String,
-    /// Vault-relative PNG of the H1 plan.
+    /// Vault-relative PNG of the plan (M15 since skill 1.19-sd14, H1 before).
     pub image: Option<String>,
     pub ib: Option<OttIb>,
     pub theses: Vec<OttThesis>,
@@ -390,11 +391,22 @@ pub fn normalize_plan(raw: &Value, ds: &str, key: &str) -> Option<OttPlan> {
     })
 }
 
+/// The timeframe of a plan picture, from its file name: the skill shoots the
+/// plan on M15 since 1.19-sd14 (`ES_M15_plan.png`), on H1 before that.
+fn shot_tf(path: &str) -> &'static str {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    if file.contains("_M15_") {
+        "M15"
+    } else {
+        "H1"
+    }
+}
+
 /// The window's plans (in the skill's order) and their pictures.
 pub fn build(plans: Vec<OttPlan>, ds: &str, region: Region) -> Ott {
     let shot = |name: String, title: String, path: &String| MacroShot {
         name,
-        tf: "H1".into(),
+        tf: shot_tf(path).into(),
         title,
         path: path.clone(),
         verify_ok: None,
@@ -528,5 +540,18 @@ mod tests {
         assert_eq!(o.shot_index("ES"), Some(0));
         assert_eq!(o.shot_index("NQ"), None);
         assert!(build(Vec::new(), "2026-12-08", Region::Us).shots.is_none());
+        assert_eq!(sh.shots[0].tf, "H1");
+    }
+
+    #[test]
+    fn the_picture_names_its_timeframe() {
+        let plan = json!({
+            "symbol": "ES1!",
+            "image_path": "indices-kb/shots/2026-12-17/ott/ES_M15_plan.png",
+        });
+        let p = normalize_plan(&plan, "2026-12-17", "ES").unwrap();
+        let o = build(vec![p], "2026-12-17", Region::Us);
+        assert_eq!(o.shots.unwrap().shots[0].tf, "M15");
+        assert_eq!(shot_tf("indices-kb/shots/M15_x/ott/ES_H1_plan.png"), "H1");
     }
 }
