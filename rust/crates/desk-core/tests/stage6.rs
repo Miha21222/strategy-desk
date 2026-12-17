@@ -574,8 +574,8 @@ fn planned_runs_follow_the_exchanges() {
     r.finish("stage6/schedule.json planned_runs");
 }
 
-/// «due_window decides»: the 16:00 trigger in a 15:00 week (2026-10-26) is not
-/// due → `run` exits 0 without work; the 15:00 one is.
+/// «due_window decides»: the 15:40 trigger in a 14:40 week (2026-10-26) is not
+/// due → `run` exits 0 without work; the 14:40 one is.
 #[test]
 fn due_window_decides() {
     let s = stage6("schedule.json");

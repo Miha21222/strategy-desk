@@ -1,6 +1,6 @@
 //! The Task Scheduler jobs (TZ item 18): `strategy-desk.exe run --window
 //! <eu|us|review>` on weekdays, one job per window and minute — every minute
-//! `planned_runs` can give over a year (09:30, 15:00, 16:00, 20:00 today:
+//! `planned_runs` can give over a year (09:00, 14:40, 15:40, 20:00 today:
 //! the US window moves an hour earlier in the weeks Europe and America change
 //! clocks on different days). The run decides with `due_window` whether the
 //! minute is its own.
@@ -63,8 +63,11 @@ pub fn register_script(exe: &Path, runs: &[PlannedRun], plan: bool) -> String {
         "$ProgressPreference = 'SilentlyContinue'".to_string(),
     ];
     lines.extend(remove_all());
-    // Late (asleep at the minute) still starts; `run` then asks `due_window`.
-    lines.push("$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)".into());
+    // The job wakes the PC at its minute: a review that starts more than
+    // `TOLERANCE` late is not its window's any more and does nothing (the
+    // logs of 01-16.12.2026: six reviews lost to a sleeping PC). Late (off at
+    // the minute) still starts; `run` then asks `due_window`.
+    lines.push("$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 2)".into());
     for w in WindowId::ALL {
         let mine: Vec<&PlannedRun> = runs.iter().filter(|r| r.window == w).collect();
         if mine.is_empty() {
@@ -239,10 +242,10 @@ mod tests {
             .lines()
             .filter(|l| l.starts_with("Register-ScheduledTask"))
             .collect();
-        assert_eq!(jobs.len(), 4, "09:30, 15:00, 16:00, 20:00: {s}");
+        assert_eq!(jobs.len(), 4, "09:00, 14:40, 15:40, 20:00: {s}");
         assert!(
-            s.contains("-TaskName 'Strategy Desk US 1500'")
-                && s.contains("-TaskName 'Strategy Desk US 1600'"),
+            s.contains("-TaskName 'Strategy Desk US 1440'")
+                && s.contains("-TaskName 'Strategy Desk US 1540'"),
             "{s}"
         );
         assert!(
@@ -276,9 +279,22 @@ mod tests {
     }
 
     #[test]
+    fn review_jobs_wake_the_pc() {
+        let s = register_script(Path::new(r"C:\x\strategy-desk.exe"), &runs(), false);
+        let settings: Vec<&str> = s
+            .lines()
+            .filter(|l| l.contains("New-ScheduledTaskSettingsSet"))
+            .collect();
+        assert_eq!(settings.len(), 1, "{s}");
+        assert!(settings[0].starts_with("$s = ") && settings[0].contains("-WakeToRun"));
+        let review_jobs = s.lines().filter(|l| l.contains("-Settings $s ")).count();
+        assert_eq!(review_jobs, runs().len());
+    }
+
+    #[test]
     fn plan_jobs_wake_the_pc() {
         let s = register_script(Path::new(r"C:\x\strategy-desk.exe"), &runs(), true);
-        for n in ["0830", "0940", "1530", "1610", "2030"] {
+        for n in ["0930", "0940", "1600", "1610", "2010"] {
             assert!(
                 s.contains(&format!("-TaskName 'Strategy Desk Plan {n}'")),
                 "{n}: {s}"
@@ -309,7 +325,7 @@ mod tests {
         );
         assert!(q.trim_end().ends_with("exit 0"));
         assert!(u.contains("$ProgressPreference = 'SilentlyContinue'"));
-        let jobs = parse_query("Strategy Desk EU 0930|Ready|C:\\x\\strategy-desk.exe run --window eu\r\nOther|Ready|x\nTrading Review|Disabled|powershell -File macro_review.ps1\n\n");
+        let jobs = parse_query("Strategy Desk EU 0900|Ready|C:\\x\\strategy-desk.exe run --window eu\r\nOther|Ready|x\nTrading Review|Disabled|powershell -File macro_review.ps1\n\n");
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].state, "Ready");
         assert!(!jobs[0].is_old());

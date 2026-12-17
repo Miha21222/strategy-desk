@@ -34,7 +34,7 @@ const SESSION: &str = "testsessionnotreal0000";
 const LEGACY: [&str; 3] = ["Trading Macro EU", "Trading Macro US", "Trading Review"];
 /// Jobs an older desk could have left: a minute we still plan (its action
 /// must be replaced) and one we never plan (it must go).
-const STALE: [&str; 2] = ["Strategy Desk US 1500", "Strategy Desk EU 0900"];
+const STALE: [&str; 2] = ["Strategy Desk US 1440", "Strategy Desk EU 0930"];
 
 fn gate() {
     let is = |k: &str, v: &str| std::env::var(k).is_ok_and(|x| x == v);
@@ -233,9 +233,9 @@ fn scheduler_1_register_replaces_the_old_and_stale_jobs() {
 
     let planned = triggers(kyiv_today(), &Settings::default());
     let want: BTreeSet<String> = planned.iter().map(task_name).collect();
-    // The TZ rule as names: EU 09:30, US 16:00 and the mismatch-week 15:00, review 20:00.
-    assert!(want.contains("Strategy Desk EU 0930") && want.contains("Strategy Desk Review 2000"));
-    assert!(want.contains("Strategy Desk US 1600") || want.contains("Strategy Desk US 1500"));
+    // The TZ rule as names: EU 09:00, US 15:40 and the mismatch-week 14:40, review 20:00.
+    assert!(want.contains("Strategy Desk EU 0900") && want.contains("Strategy Desk Review 2000"));
+    assert!(want.contains("Strategy Desk US 1540") || want.contains("Strategy Desk US 1440"));
     let got = jobs();
     eprintln!("{got:#?}");
     assert_eq!(names(&got), want, "exactly the planned jobs");

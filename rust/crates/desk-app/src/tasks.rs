@@ -748,7 +748,7 @@ mod tests {
         let p = plan(TaskId::SchedulerRegister, &c).unwrap();
         let shown = p.shown();
         assert!(
-            shown.contains("Register-ScheduledTask -TaskName 'Strategy Desk EU 0930'"),
+            shown.contains("Register-ScheduledTask -TaskName 'Strategy Desk EU 0900'"),
             "{shown}"
         );
         assert!(!shown.contains("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"));

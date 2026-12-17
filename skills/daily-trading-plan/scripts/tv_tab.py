@@ -199,7 +199,24 @@ SHOT_JS = """(new Promise(async res=>{try{const A=window.TradingViewApi;
   res(JSON.stringify({w:cv.width,h:cv.height,ratio:real,dpr_was:was,dpr_now:window.devicePixelRatio,
     rects:els.map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height]}),data:cv.toDataURL('image/png')}))
  }catch(e){res(JSON.stringify({error:String(e)}))}}))"""
-MIN_PANE = 600        # css px: a tab that was never shown after TradingView started has tiny charts (about 400 px)
+MIN_PANE = 480        # css px: a tab that was never shown after TradingView started has tiny charts (about 400 px);
+                      # a shown chart next to an open side panel is narrower than 600 (laptop 17.12.2026: 566 px)
+GREY_TOL = 3          # the border grey differs by a step between machines (laptop 17.12.2026: 33,33,33 for 34,34,34)
+
+
+def _is(p, G):
+    return abs(p[0] - G[0]) <= GREY_TOL and abs(p[1] - G[1]) <= GREY_TOL and abs(p[2] - G[2]) <= GREY_TOL
+
+
+def geometry_boxes(rects, size):
+    """Chart boxes from the layout geometry when the border lines are not found. The scale comes from the picture itself:
+    the screenshot is not always painted at the ratio of the chart canvases (laptop 17.12.2026: 2314 px for 1343 css px)."""
+    W, H = size
+    L = min(r[0] for r in rects); T = min(r[1] for r in rects); R = max(r[0] + r[2] for r in rects)
+    k = W / (R - L + 20)                                # 10 css px of margin on each side
+    pad = round(10 * k); foot = H - round(60 * k)
+    head = max(0, foot - round(max(r[1] - T + r[3] for r in rects) * k))
+    return [(max(0, round(pad + (r[0] - L) * k)), head, min(W, round(pad + (r[0] - L + r[2]) * k)), foot) for r in rects]
 
 
 def chart_boxes(im, n):
@@ -215,12 +232,12 @@ def chart_boxes(im, n):
 
 def _chart_boxes(im, n, G):
     rgb = im.convert("RGB"); W, H = rgb.size; px = rgb.load()
-    rows = [y for y in range(H) if sum(px[x, y] == G for x in range(0, W, 9)) > 0.5 * len(range(0, W, 9))]
+    rows = [y for y in range(H) if sum(_is(px[x, y], G) for x in range(0, W, 9)) > 0.5 * len(range(0, W, 9))]
     if len(rows) < 2:
         return None
     top, bottom = rows[0], rows[-1]
     ys = range(top + 12, bottom - 12, 7)
-    cols = [x for x in range(W) if sum(px[x, y] == G for y in ys) > 0.9 * len(ys)]
+    cols = [x for x in range(W) if sum(_is(px[x, y], G) for y in ys) > 0.9 * len(ys)]
     boxes, prev = [], None
     for x in cols + [None]:
         if prev is not None and x is not None and x - prev > 200:
@@ -248,9 +265,7 @@ def shot(page, path, chart=None):
         im = Image.open(path)
         boxes = chart_boxes(im, len(d["rects"]))
         if not boxes:                                   # fall back to the layout geometry
-            k = d["ratio"]; L = min(r[0] for r in d["rects"]); T = min(r[1] for r in d["rects"])
-            pad = round(10 * k); head = im.size[1] - round(max(r[1] - T + r[3] for r in d["rects"]) * k) - round(60 * k)
-            boxes = [(round(pad + (r[0] - L) * k), max(0, head), round(pad + (r[0] - L + r[2]) * k), im.size[1] - round(60 * k)) for r in d["rects"]]
+            boxes = geometry_boxes(d["rects"], im.size)
             out["crop"] = "by geometry (borders not found)"
         order = sorted(range(len(d["rects"])), key=lambda i: d["rects"][i][0])
         box = boxes[order.index(chart)]
@@ -295,6 +310,16 @@ def small_agent_tabs(cfg=None):
     """Groups whose agent tab has tiny charts (never laid out since TradingView started)."""
     from tvmcp.desktop.driver import _Cdp, DesktopPage
     cfg = cfg or config(); found = scan(); infos = [i for _, i in found]; out = []
+    win = None                                          # width of the TradingView window now, from the tab strip page
+    try:
+        sc, sp, _ = shell_page()
+        if sp:
+            try:
+                win = float(sp.eval("innerWidth"))
+            finally:
+                sc.close()
+    except Exception:
+        win = None
     for g in cfg["tabs"]:
         k, _ = pick(infos, g, cfg)
         if k is None:
@@ -306,22 +331,23 @@ def small_agent_tabs(cfg=None):
         finally:
             c.close()
         # tiny charts (never shown) or a stale layout: the tab was last laid out for a smaller window than TradingView has now
-        # (laptop 08.12.2026: 1440 px of a 1920 px window, the plan pane came out 667 px wide instead of about 900)
-        if w < MIN_PANE or iw < 0.85 * sw:
+        # (laptop 08.12.2026: 1440 px of a 1920 px window, the plan pane came out 667 px wide instead of about 900).
+        # The window is measured, not the screen: a window that is not maximised is not a stale layout (17.12.2026).
+        if w < MIN_PANE or (win and iw < 0.85 * win):
             out.append((g, round(w)))
     return out
 
 
 def strip_group(title, cfg=None):
     """Group ('eu'/'us') of a tab in TradingView's tab strip, or None. The title is "<...> / <layout name>" on playcoach and
-    only the symbol of the first chart ("ES1!") on the laptop."""
+    only the symbol of the active chart ("ES1!", "FESX1!") on the laptop."""
     cfg = cfg or config()
     for g, t in cfg["tabs"].items():
         names = {t.get("layout_name"), cfg.get("layout_name")} - {None, ""}
         if any(title.endswith("/ " + n) for n in names):
             return g
-        tick = t["symbols"][0].split(":")[-1].upper()
-        if title.strip().upper().split(" ")[0] == tick:
+        ticks = {x.split(":")[-1].upper() for x in t["symbols"]}       # the strip shows the symbol of the ACTIVE chart
+        if title.strip().upper().split(" ")[0] in ticks:
             return g
     return None
 
@@ -344,7 +370,7 @@ def warm(wait=3.0):
         home = next((t for t in st["tabs"] if t["active"]), None)
         mine = [t for t in st["tabs"] if strip_group(t["title"], cfg) and not t["active"]]
         if not mine:
-            print("no tab of the layout", cfg["layout_name"], "in the tab strip"); return 2
+            print("no other agent tab in the tab strip (titles:", [t["title"][:30] for t in st["tabs"]], ")"); return 2
         for t in mine:
             if json.loads(page.eval(SHELL_JS))["focus"]:
                 print("TradingView window came into focus - stopping"); break

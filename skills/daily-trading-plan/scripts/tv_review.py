@@ -1,12 +1,13 @@
 """Post-factum review of a daily plan (skill daily-trading-plan, §9): what price actually did vs the plan.
 
-usage (tradingview-mcp venv python; works in the agent's own tab, on the chart of the plan's instrument, which must be on H1):
+usage (tradingview-mcp venv python; works in the agent's own tab, on the chart of the plan's instrument, which must be on the
+timeframe of the plan: M15 for a plan with "tf": "15", H1 for an older plan without that field):
   tv_review.py fact plan.json --out fact.json [--thr 0.25] [--until UNIX]
         -> the real price path of the planned window as a zigzag (pivots at bar highs/lows, a swing counts
            when it is >= thr x ADR) + plan-vs-fact metrics. Nothing is drawn.
   tv_review.py draw fact.json
         -> draws that path as ONE purple dashed line (the plan is dotted), 2 px, arrow at the end; prints its id.
-  tv_review.py shot fact.json out.png [--past 48]
+  tv_review.py shot fact.json out.png [--past N]
         -> the plan-and-fact picture without the mess of candles under the lines (owner, 13.12.2026 19:38): Bar Replay
            rewinds the chart to the start of the plan window (the moment the plan was made), the frame is set so that the
            window fits to the right of the last candle, the pane is shot, then Replay is ALWAYS stopped (also on an
@@ -96,11 +97,12 @@ REPLAY_JS = """
 """
 
 
-def replay_frame(pane_w, bars, prices, hours, pad=0.08, top=0.30):
+def replay_frame(pane_w, bars, prices, hours, pad=0.08, top=0.30, bar_s=3600):
     """Frame of the rewound chart: `bars` [[t, high, low]] are the candles left on screen, `prices` the plan and fact
-    prices, `hours` the H1 bars from the last candle to the last point of the plan or the fact. The room to the right
-    of the last candle also holds the POI labels (8 bars), the room above the candles holds the plan text (`top`)."""
-    future = int(math.ceil(hours)) + 8
+    prices, `hours` the time from the last candle to the last point of the plan or the fact, bar_s the seconds in one chart bar. The room to the right
+    of the last candle also holds the POI labels (8 hours of H1 bars, 3 hours of M15 bars), the room above the candles holds the plan text (`top`)."""
+    per_h = 3600 / bar_s
+    future = int(math.ceil(hours * per_h)) + (8 if per_h <= 1 else 12)
     bs = max(2.0, pane_w / (len(bars) + future + 2))
     lo = min([b[2] for b in bars] + list(prices)); hi = max([b[1] for b in bars] + list(prices))
     span = (hi - lo) or 1.0
@@ -278,11 +280,12 @@ def main():
         if raw["symbol"] != plan["symbol"]:
             raise SystemExit(f"chart shows {raw['symbol']}, the plan is for {plan['symbol']}")
         if not raw["resolution"].isdigit() or int(raw["resolution"]) > 60:
-            raise SystemExit(f"chart resolution is {raw['resolution']}; switch to H1")
+            raise SystemExit(f"chart resolution is {raw['resolution']}; switch to M15 or H1")
         out = build_fact(plan, raw["bars"], thr, until)
         out["resolution"] = raw["resolution"]
-        if raw["resolution"] != "60":
-            out["warning"] = "chart is not on H1: draw the fact line on H1 so its vertices sit on H1 bars"
+        want = str(plan.get("tf") or "60")
+        if raw["resolution"] != want:
+            out["warning"] = f"chart is on {raw['resolution']}, the plan was drawn on {want}: switch the chart to {want} so the fact line sits on the bars of the plan"
         if "--out" in args:
             json.dump(out, open(args[args.index("--out") + 1], "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         print(json.dumps(out, ensure_ascii=False, indent=1)); return
@@ -290,7 +293,7 @@ def main():
     if args[0] == "shot":
         import tv_frame
         out_png = args[2]
-        past = int(args[args.index("--past") + 1]) if "--past" in args else 48
+        past = int(args[args.index("--past") + 1]) if "--past" in args else None
         t0, t1 = fact["window"]
         last = max([t1] + [p["time"] for p in fact["fact_points"]] + [r.get("planned_time") or t1 for r in fact.get("poi", [])])
         prices = [p["price"] for p in fact["fact_points"]] + [r["price"] for r in fact.get("poi", [])]
@@ -299,10 +302,12 @@ def main():
             st = run(page, {"action": "start", "chart": info["chart"], "time_ms": int(t0) * 1000})
             res = {"replay": "on" if st.get("ok") else "unavailable", "why": st.get("unavailable") or ("no replay api" if st.get("no_api") else None)}
             try:
-                g = json.loads(page.eval(tv_frame.BARS_JS % (ch, past)))
+                res_now = json.loads(page.eval("JSON.stringify({res:%s.resolution()})" % ch))["res"]
+                bar_s = int(res_now) * 60 if res_now.isdigit() else 3600
+                g = json.loads(page.eval(tv_frame.BARS_JS % (ch, past or (96 if bar_s == 900 else 48)), await_promise=True))
                 bars = [b for b in g["bars"] if b[0] <= t0] if st.get("ok") else g["bars"]
                 if st.get("ok") and bars:
-                    fr = replay_frame(g["w"], bars, prices, (last - t0) / 3600)
+                    fr = replay_frame(g["w"], bars, prices, (last - t0) / 3600, bar_s=bar_s)
                     page.eval(tv_frame.APPLY_JS % (ch, fr["bs"], fr["ro"], fr["lo"], fr["hi"]), await_promise=True)
                     res["frame"] = fr
                 res["shot"] = tv_tab.shot(page, out_png, chart=info["chart"])

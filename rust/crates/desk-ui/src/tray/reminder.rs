@@ -64,15 +64,15 @@ mod tests {
     fn each_window_rings_once_at_its_start() {
         let s = Settings::default();
         let mut shown = BTreeSet::new();
-        // Friday 27.11: nothing before 09:30.
-        assert_eq!(due(at(27, 9, 29), &s, &shown), None);
-        let r = due(at(27, 9, 30), &s, &shown).unwrap();
+        // Friday 27.11: nothing before 09:00.
+        assert_eq!(due(at(27, 8, 59), &s, &shown), None);
+        let r = due(at(27, 9, 0), &s, &shown).unwrap();
         assert_eq!(r.window, WindowId::Eu);
         shown.insert(r);
-        assert_eq!(due(at(27, 9, 31), &s, &shown), None, "once");
-        // The US window follows the exchanges' clocks (16:00 in late November).
+        assert_eq!(due(at(27, 9, 1), &s, &shown), None, "once");
+        // The US window follows the exchanges' clocks (15:40 in late November).
         assert_eq!(
-            due(at(27, 16, 0), &s, &shown).map(|r| r.window),
+            due(at(27, 15, 40), &s, &shown).map(|r| r.window),
             Some(WindowId::Us)
         );
         assert_eq!(
@@ -85,9 +85,9 @@ mod tests {
     fn late_weekend_and_switched_off_windows_stay_quiet() {
         let mut s = Settings::default();
         let none = BTreeSet::new();
-        assert_eq!(due(at(27, 9, 46), &s, &none), None, "past the grace period");
-        assert_eq!(due(at(28, 9, 30), &s, &none), None, "Saturday");
+        assert_eq!(due(at(27, 9, 16), &s, &none), None, "past the grace period");
+        assert_eq!(due(at(28, 9, 0), &s, &none), None, "Saturday");
         s.schedule.eu = false;
-        assert_eq!(due(at(27, 9, 30), &s, &none), None, "window off");
+        assert_eq!(due(at(27, 9, 0), &s, &none), None, "window off");
     }
 }
