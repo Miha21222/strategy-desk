@@ -1,7 +1,7 @@
 """Logic checks for tv_frame.py without TradingView.   usage: python -B test_frame.py <scripts folder>"""
 import sys
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else ".")
-from tv_frame import wrap_text, layout, fit_future, FRAME, TABLE_W, CHAR_W
+from tv_frame import wrap_text, layout, fit_future, place_labels, FRAME, TABLE_W, CHAR_W, NOTE_H, LABEL_GAP, LINE_H
 
 # wrapping: every line fits, continuation lines are indented, line order is kept
 text = "POI-1 - pre-market: " + "слово " * 40 + "\nPOI-2 - короткая строка\nОтмена: " + "цена " * 30
@@ -36,4 +36,18 @@ assert fit_future(858, 46, last, [(last + 36000, "", 0)], 16, 40, 3600) == 16
 n = fit_future(858, 72, last, [(last + 36000, "POI-3 (0.5 M15 FVG-)", 14)], 40, 96, 900)
 assert 41 < n <= 96 and fit_future(858, 72, last, [(last + 900 * 500, "", 0)], 40, 96, 900) == 96
 assert FRAME["15"][0] == 72 and FRAME["60"] == (46, 16, 40)
+# a free band at the bottom: the lowest price of the content stays above the note of the IB indicator
+note_top_price = fr["lo"] + (fr["hi"] - fr["lo"]) * (NOTE_H / 795)
+assert note_top_price <= 7052.5 - (7245 - 7052.5) * 0.06 + 1e-6, note_top_price
+# POI labels go next to their own points: one bar to the right, above a high of the path and below a low
+pts = [{"time": 9000, "price": 100}, {"time": 18000, "price": 120}, {"time": 27000, "price": 90}, {"time": 36000, "price": 110}]
+lab = [{"shape": "text", "text": "POI-2 (Open M15 FVG+)", "points": [{"time": 0, "price": 0}]},
+       {"shape": "text", "text": "POI-1 (PRE H)", "points": [{"time": 0, "price": 0}], "overrides": {"fontsize": 14}},
+       {"shape": "text", "text": "POI-3 (TARGET)", "points": [{"time": 0, "price": 0}]},
+       {"shape": "text", "text": "POI-9 (нет такой точки)", "points": [{"time": 5, "price": 5}]}]
+assert place_labels(lab, pts, 900, 800, 0.0, 400.0) == 3              # 0.5 price per px
+assert lab[1]["points"] == [{"time": 18900, "price": round(120 + (LABEL_GAP + 14 * LINE_H) * 0.5, 2)}]     # a high: above
+assert lab[0]["points"] == [{"time": 27900, "price": 90 - LABEL_GAP * 0.5}]                              # a low: below
+assert lab[2]["points"][0]["time"] == 36900 and lab[2]["points"][0]["price"] > 110                          # the last point, up
+assert lab[3]["points"] == [{"time": 5, "price": 5}]
 print("all frame checks passed")
