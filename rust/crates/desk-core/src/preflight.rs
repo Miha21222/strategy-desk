@@ -1115,9 +1115,19 @@ pub fn scheduler_check(
     // The set the PC has: ours when there are any, else the old app's.
     let mine = !ours.is_empty();
     let wanted: Vec<String> = if mine {
+        // The reviews and, when «План дня» is on, its five jobs: without them
+        // a complete schedule read as "partial" (father's PC, 17.12.2026).
+        let plan = settings
+            .schedule
+            .plan
+            .then_some(schedule::PLAN_TIMES)
+            .into_iter()
+            .flatten()
+            .map(|(h, m)| schedule::plan_task_name(h, m));
         schedule::triggers(date, settings)
             .iter()
             .map(schedule::task_name)
+            .chain(plan)
             .collect()
     } else {
         schedule::LEGACY_TASKS
@@ -1881,6 +1891,30 @@ mod tests {
             (ok.state, ok.vars["time"].as_str()),
             (CheckState::Ok, "2026-11-27 09:00")
         );
+    }
+
+    #[test]
+    fn scheduler_green_with_the_plan_jobs_when_the_plan_is_on() {
+        let mut settings = on();
+        settings.schedule.plan = true;
+        let v = healthy_vault();
+        let mut s = registered(&settings);
+        // The reviews alone: the plan's jobs are missing.
+        let c = scheduler_check(&settings, &s, &v, Some(now()));
+        assert_eq!(c.detail_key, "preflight.scheduler.partial");
+        for (h, m) in schedule::PLAN_TIMES {
+            s.tasks.push(ScheduledTask {
+                name: schedule::plan_task_name(h, m),
+                state: "Ready".into(),
+                command: format!("\"{EXE}\" run --task plan"),
+            });
+        }
+        let c = scheduler_check(&settings, &s, &v, Some(now()));
+        assert_eq!(c.state, CheckState::Ok, "{:?}", c.detail_key);
+        // The plan switched off, its jobs still there: one too many.
+        settings.schedule.plan = false;
+        let c = scheduler_check(&settings, &s, &v, Some(now()));
+        assert_eq!(c.detail_key, "preflight.scheduler.partial");
     }
 
     #[test]
