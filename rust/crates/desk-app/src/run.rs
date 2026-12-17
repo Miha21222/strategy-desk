@@ -162,9 +162,14 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 /// A scheduled `strategy-desk run` is in progress (the updater must not
-/// replace the exe under it).
+/// replace the exe under it): a review (`run.lock`) or a plan, BIAS or
+/// alerts run (`plan.lock`). 17.12.2026: the update pressed during a plan
+/// run started the installer, which could not replace the exe the run held,
+/// and the desk came back on the old version without a word.
 pub fn review_running(data: &Path, now: DateTime<Utc>) -> bool {
-    lock_is_live(&paths::logs_dir(data).join("run.lock"), now, RUN_TIMEOUT)
+    let logs = paths::logs_dir(data);
+    lock_is_live(&logs.join("run.lock"), now, RUN_TIMEOUT)
+        || lock_is_live(&logs.join("plan.lock"), now, crate::plan_run::PLAN_TIMEOUT)
 }
 
 impl Drop for RunLock {
@@ -523,6 +528,23 @@ pub(crate) fn drive(d: &Drive<'_>, log: &mut Log, t0: std::time::Instant) -> i32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 17.12.2026: the update went over a plan run, which holds `plan.lock`,
+    /// not `run.lock`. Both keep the updater away.
+    #[test]
+    fn a_plan_run_counts_as_a_scheduled_run_for_the_updater() {
+        let t = tempfile::tempdir().unwrap();
+        let now = Utc::now();
+        assert!(!review_running(t.path(), now));
+        let logs = paths::logs_dir(t.path());
+        std::fs::create_dir_all(&logs).unwrap();
+        let mine = format!("{} {}", std::process::id(), now.timestamp());
+        std::fs::write(logs.join("plan.lock"), &mine).unwrap();
+        assert!(review_running(t.path(), now));
+        std::fs::remove_file(logs.join("plan.lock")).unwrap();
+        std::fs::write(logs.join("run.lock"), &mine).unwrap();
+        assert!(review_running(t.path(), now));
+    }
 
     /// A lock left by a killed run (14.12.2026) is not live, however young.
     #[test]
