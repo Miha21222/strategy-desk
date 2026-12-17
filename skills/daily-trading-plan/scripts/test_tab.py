@@ -66,3 +66,22 @@ except SystemExit:
     pass
 assert strip_sym(["a", "create", "--sym", "ES", "f.json"]) == ["a", "create", "f.json"]
 print("all tab checks passed")
+
+
+# ---------- 17.12.2026 (laptop): border grey off by one, crop by geometry scaled from the picture, strip title = any symbol ----------
+from PIL import Image as _I, ImageDraw as _D
+_im = _I.new("RGB", (1200, 600), (19, 23, 34)); _d = _D.Draw(_im)
+for _y in (40, 560):
+    _d.line([(0, _y), (1199, _y)], fill=(33, 33, 33))
+for _x in (10, 600, 1190):
+    _d.line([(_x, 40), (_x, 560)], fill=(33, 33, 33))
+_b = tv_tab.chart_boxes(_im, 2)
+assert _b and len(_b) == 2 and _b[0][0] == 11 and _b[1][2] == 1190, _b
+_g = tv_tab.geometry_boxes([[56, 40, 566, 700], [626, 40, 777, 700]], (2314, 1400))
+assert _g[0][0] >= 0 and _g[1][2] <= 2314 and _g[0][2] <= _g[1][0] + 12, _g
+assert abs((_g[0][2] - _g[0][0]) / 566 - 2314 / 1367) < 0.01, _g
+_cfg = {"layout_name": "", "tabs": {"eu": {"layout_name": "EU", "symbols": ["EUREX:FDAX1!", "EUREX:FESX1!"]},
+                                   "us": {"layout_name": "US", "symbols": ["CME_MINI_DL:ES1!", "CME_MINI_DL:NQ1!"]}}}
+assert tv_tab.strip_group("FESX1!", _cfg) == "eu" and tv_tab.strip_group("NQ1! 25000", _cfg) == "us" and tv_tab.strip_group("BTCUSD", _cfg) is None
+assert tv_tab.MIN_PANE <= 566
+print("tab checks of 17.12 passed")
